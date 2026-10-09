@@ -100,9 +100,7 @@ def bulk_cohort_form_metadata_by_user_ids(
         logger.info("cohort form metadata lookup skipped: %s", exc)
         return {}
     except Exception as exc:  # noqa: BLE001
-        logger.warning(
-            "cohort form metadata lookup failed unexpectedly: %s", exc, exc_info=True
-        )
+        logger.warning("cohort form metadata lookup failed unexpectedly: %s", exc, exc_info=True)
         return {}
 
 
@@ -131,9 +129,7 @@ def distinct_cohort_form_values(
         return empty_options
 
     try:
-        rows = CohortFormSubmission.objects.filter(user_id__in=ids).only(
-            "response_data"
-        )
+        rows = CohortFormSubmission.objects.filter(user_id__in=ids).only("response_data")
         buckets: Dict[str, set[str]] = {key: set() for key in COHORT_FORM_FIELD_KEYS}
         for row in rows:
             fields = extract_cohort_form_fields(row.response_data)

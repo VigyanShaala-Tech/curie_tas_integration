@@ -38,10 +38,7 @@ def build_base_submission_list_queryset(usage_key: str):
         .annotate(
             resubmission_count=Count(
                 "tas_submission_versions",
-                filter=(
-                    Q(tas_submission_versions__pdf__isnull=False)
-                    & ~Q(tas_submission_versions__pdf="")
-                ),
+                filter=(Q(tas_submission_versions__pdf__isnull=False) & ~Q(tas_submission_versions__pdf="")),
             )
         )
     )
@@ -85,9 +82,7 @@ def apply_submission_list_filters(queryset, query_params, *, include_status=True
         cohort_q &= Q(response_data__partner_organization=partner)
 
     if college or university or partner:
-        queryset = queryset.filter(
-            Exists(CohortFormSubmission.objects.filter(cohort_q))
-        )
+        queryset = queryset.filter(Exists(CohortFormSubmission.objects.filter(cohort_q)))
 
     submitted_after = _query_param(query_params, "submitted_after")
     if submitted_after:
@@ -118,10 +113,7 @@ def build_submission_status_counts(queryset):
     Computed on the queryset after non-status filters (and before status filter /
     pagination). Missing keys default to 0.
     """
-    return {
-        key: queryset.filter(status=key).count()
-        for key in STATUS_COUNT_KEYS
-    }
+    return {key: queryset.filter(status=key).count() for key in STATUS_COUNT_KEYS}
 
 
 def apply_submission_list_ordering(queryset, query_params):
