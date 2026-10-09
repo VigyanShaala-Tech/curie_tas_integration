@@ -15,6 +15,7 @@ from rest_framework import permissions
 from rest_framework.exceptions import NotFound
 
 from .pdf_generator import generate_submission_pdf
+from .signals import assignment_submitted
 from .tasks import push_grade_to_lms
 
 logger = logging.getLogger(__name__)
@@ -547,11 +548,7 @@ class BlockSubmissionFilterOptionsAPIView(APIView):
         """
         GET /api/v1/block/<usage_key>/submissions/filter-options/
         """
-        student_ids = (
-            Submission.objects.filter(usage_key=usage_key)
-            .values_list("student_id", flat=True)
-            .distinct()
-        )
+        student_ids = Submission.objects.filter(usage_key=usage_key).values_list("student_id", flat=True).distinct()
         options = distinct_cohort_form_values(student_ids)
         return Response(options, status=status.HTTP_200_OK)
 
@@ -576,7 +573,9 @@ class LearnerSubmissionsAPIView(APIView):
         # Pipeline: non-status filters → status_counts → status filter → order → paginate.
         submissions_qs = build_base_submission_list_queryset(usage_key)
         submissions_qs = apply_submission_list_filters(
-            submissions_qs, request.query_params, include_status=False,
+            submissions_qs,
+            request.query_params,
+            include_status=False,
         )
         status_counts = build_submission_status_counts(submissions_qs)
         submissions_qs = apply_submission_status_filter(submissions_qs, request.query_params)
@@ -650,9 +649,7 @@ class LearnerSubmissionDetailAPIView(APIView):
         }
         """
         try:
-            submission = Submission.objects.select_related(
-                "student", "feedback", "template_block__template"
-            ).get(id=pk)
+            submission = Submission.objects.select_related("student", "feedback", "template_block__template").get(id=pk)
         except Submission.DoesNotExist:
             return Response({"detail": "Submission not found"}, status=status.HTTP_404_NOT_FOUND)
 
@@ -771,7 +768,7 @@ class BlockFeedbackOptionsAPIView(APIView):
     GET/PUT predefined feedback comment options for a TemplateBlock (per assignment).
 
     Endpoint: /api/v1/block/<usage_key>/feedback-options/
-  """
+    """
 
     permission_classes = [permissions.IsAdminUser]
     authentication_classes = [JwtAuthentication, SessionAuthentication]
@@ -912,9 +909,7 @@ class WithdrawFeedbackAPIView(APIView):
         )
 
         try:
-            submission = Submission.objects.select_related(
-                "feedback", "template_block__rubric"
-            ).get(id=pk)
+            submission = Submission.objects.select_related("feedback", "template_block__rubric").get(id=pk)
         except Submission.DoesNotExist:
             logger.warning(
                 "Withdraw feedback 404: submission not found submission_id=%s user_id=%s",
@@ -927,8 +922,7 @@ class WithdrawFeedbackAPIView(APIView):
             feedback = submission.feedback
         except ObjectDoesNotExist:
             logger.warning(
-                "Withdraw feedback 404: feedback not found submission_id=%s "
-                "submission_status=%s user_id=%s",
+                "Withdraw feedback 404: feedback not found submission_id=%s " "submission_status=%s user_id=%s",
                 pk,
                 submission.status,
                 user_id,
@@ -936,8 +930,7 @@ class WithdrawFeedbackAPIView(APIView):
             return Response({"detail": "Feedback not found."}, status=status.HTTP_404_NOT_FOUND)
 
         logger.info(
-            "Withdraw feedback state: submission_id=%s user_id=%s "
-            "feedback_status=%s submission_status=%s",
+            "Withdraw feedback state: submission_id=%s user_id=%s " "feedback_status=%s submission_status=%s",
             pk,
             user_id,
             feedback.status,
@@ -945,10 +938,7 @@ class WithdrawFeedbackAPIView(APIView):
         )
 
         # Idempotent: already reopened for editing
-        if (
-            feedback.status == STATUS_PENDING
-            and submission.status == Submission.STATUS_SUBMITTED
-        ):
+        if feedback.status == STATUS_PENDING and submission.status == Submission.STATUS_SUBMITTED:
             logger.info(
                 "Withdraw feedback idempotent success: submission_id=%s user_id=%s",
                 pk,
@@ -1003,6 +993,37 @@ class WithdrawFeedbackAPIView(APIView):
         )
 
 
+def _notify_assignment_submitted(submission, user):
+    """
+    Emit ``assignment_submitted`` for a submission the learner just finalized.
+
+    Deferred to ``transaction.on_commit`` so receivers (which may send email /
+    push through the rule engine) only ever see the committed row; outside an
+    atomic block Django runs the callback immediately. ``send_robust`` plus the
+    try/except guarantee a misbehaving receiver can never turn a successful
+    submission into a 500.
+    """
+
+    def _send():
+        try:
+            responses = assignment_submitted.send_robust(sender=Submission, submission=submission, user=user)
+        except Exception:  # noqa: BLE001
+            logger.exception("assignment_submitted signal failed for submission %s", submission.pk)
+            return
+        for receiver, response in responses:
+            if isinstance(response, Exception):
+                logger.error(
+                    "assignment_submitted receiver %s failed for submission %s: %s",
+                    getattr(receiver, "__qualname__", receiver),
+                    submission.pk,
+                    response,
+                    exc_info=(type(response), response, response.__traceback__),
+                )
+        logger.info("assignment_submitted fired: submission_id=%s user_id=%s", submission.pk, user.id)
+
+    transaction.on_commit(_send)
+
+
 class StudentSubmissionCreateAPIView(APIView):
     """
     Create or update the authenticated learner's submission for a TAS XBlock.
@@ -1035,6 +1056,7 @@ class StudentSubmissionCreateAPIView(APIView):
         new_status = serializer.validated_data["status"]
         pdf_file = serializer.validated_data.get("pdf")
 
+        started_at = timezone.now()
         submission, created = self._create_or_update_submission(
             request_user=request.user,
             template_block=template_block,
@@ -1044,6 +1066,16 @@ class StudentSubmissionCreateAPIView(APIView):
             new_status=new_status,
             pdf_file=pdf_file,
         )
+
+        # Only this request's own draft->submitted transition counts as a final
+        # submission; an already-submitted row returned unchanged must not re-notify.
+        if (
+            new_status == Submission.STATUS_SUBMITTED
+            and submission.status == Submission.STATUS_SUBMITTED
+            and submission.submitted_at
+            and submission.submitted_at >= started_at
+        ):
+            _notify_assignment_submitted(submission, request.user)
 
         out = StudentSubmissionResponseSerializer(submission, context={"request": request})
         return Response(
@@ -1273,6 +1305,8 @@ class StudentSubmissionSubmitAPIView(APIView):
             logger.warning("PDF generation failed for submission %s: %s", submission.pk, exc)
 
         submission.create_version_snapshot(include_pdf=True)
+
+        _notify_assignment_submitted(submission, request.user)
 
         serializer = StudentSubmissionSubmitSerializer(submission, context={"request": request})
         return Response(serializer.data, status=status.HTTP_200_OK)
