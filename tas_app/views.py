@@ -44,6 +44,7 @@ from .serializers import (
     SubmissionVersionSerializer,
     TemplateBlockTemplateItemSerializer,
 )
+from .utils.rubric_scoring import criterion_max_marks
 from .utils.cohort_form_metadata import (
     bulk_cohort_form_metadata_by_user_ids,
     distinct_cohort_form_values,
@@ -75,7 +76,8 @@ def _calculate_score(feedback_rubrics, rubric_criteria):
     For each feedback entry the selected_option name is looked up in the
     current rubric to get the up-to-date mark.  Falls back to the stored
     mark when the option no longer exists (e.g. rubric was edited after
-    grading).  Returns (earned, max_possible).
+    grading).  A criterion is worth the sum of its option marks
+    (see ``utils.rubric_scoring``).  Returns (earned, max_possible).
     """
     criteria_map = {}
     max_possible = 0
@@ -86,7 +88,7 @@ def _calculate_score(feedback_rubrics, rubric_criteria):
             crit_name = criterion.get("criterion") or criterion.get("name") or ""
             if crit_name:
                 criteria_map[crit_name] = {opt.get("name", ""): opt.get("marks", 0) for opt in options}
-            max_possible += max((opt.get("marks", 0) for opt in options), default=0)
+            max_possible += criterion_max_marks(options)
 
     earned = 0
     for entry in feedback_rubrics or []:

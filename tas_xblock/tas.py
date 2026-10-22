@@ -14,6 +14,7 @@ from xblockutils.resources import ResourceLoader
 from django.contrib.auth.models import User
 from lms.djangoapps.courseware.access import has_access
 from tas_app.models import TemplateBlock, Template, TemplateType, Submission, Rubric
+from tas_app.utils.rubric_scoring import rubric_max_marks
 from tas_app.utils.student_feedback import strip_category_headings_from_comment
 
 
@@ -156,11 +157,7 @@ class TASXBlock(XBlock):
             rubric = Rubric.objects.get(pk=self.rubric_id, is_active=True)
         except (Rubric.DoesNotExist, ValueError):
             return None
-        total = 0
-        for criterion in rubric.criteria:
-            options = criterion.get("options", [])
-            if options:
-                total += max((opt.get("marks", 0) for opt in options), default=0)
+        total = rubric_max_marks(rubric.criteria)
         return total if total > 0 else None
 
     def student_view(self, context=None):
