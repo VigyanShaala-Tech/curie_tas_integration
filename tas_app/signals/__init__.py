@@ -23,3 +23,20 @@ from django.dispatch import Signal
 #   submission (tas_app.models.Submission) -- the finalized submission
 #   user       (django.contrib.auth.User)  -- the submitting learner
 assignment_submitted = Signal()
+
+# Fired when an admin / instructor finalizes the review of a submission as
+# accepted ("approved") or sent back for a reattempt ("rejected"), after the
+# feedback and submission status are committed. Fired again when a withdrawn
+# review is finalized again. Not fired for pending (draft) feedback saves.
+#
+# Sent via ``transaction.on_commit`` + ``send_robust`` from
+# ``tas_app.views._notify_assignment_reviewed`` -- a failing receiver is
+# logged and never breaks the review request.
+#
+# kwargs:
+#   submission    (tas_app.models.Submission)         -- the reviewed submission
+#   feedback      (tas_app.models.InstructorFeedback) -- its feedback (status, comment, rubrics)
+#   reviewer      (django.contrib.auth.User)          -- the admin / instructor who reviewed it
+#   earned        (number) -- rubric marks awarded (current rubric, see ``_calculate_score``)
+#   max_possible  (number) -- rubric maximum; 0 when the assignment has no rubric
+assignment_reviewed = Signal()
