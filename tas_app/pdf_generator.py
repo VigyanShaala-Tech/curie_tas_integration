@@ -8,7 +8,9 @@ Layout contract (must stay aligned with frontend-app-template-assignment
 src/tas/utils/fieldLayout.ts and FieldOverlay.tsx):
 
 - Coordinates: field_positions as top-left percentages of image_width x image_height
-- Font size: field.fontSize ?? max(10, min(20, fieldHeightPx * 0.6))
+- Font size: largest size from 1px through
+  (field.fontSize ?? max(10, min(20, fieldHeightPx * 0.6))) at which the
+  text fits. field.fontSize stays the instructor base and is not rewritten.
 - Padding: 2px (content inset); do not copy overlay UI borders into the PDF
 - Line-height: 1.3
 - Color: #111827
@@ -21,6 +23,7 @@ src/tas/utils/fieldLayout.ts and FieldOverlay.tsx):
 
 import io
 import logging
+import math
 from pathlib import Path
 
 from django.core.files.base import ContentFile
@@ -34,6 +37,7 @@ logger = logging.getLogger(__name__)
 # Inspected frontend values from fieldLayout.ts
 FIELD_TEXT_PADDING_PX = 2
 FIELD_TEXT_LINE_HEIGHT = 1.3
+MIN_FIELD_FONT_SIZE = 1
 FIELD_TEXT_COLOR_RGB = (0.067, 0.094, 0.153)  # #111827
 FIELD_FONT_NAME = "TASFieldFont"
 BUNDLED_FONT_FILENAME = "LiberationSans-Regular.ttf"
@@ -187,6 +191,71 @@ def _wrap_paragraph(paragraph, font_name, font_size, max_width):
         lines.append("")
     return lines
 
+def text_fits_in_box(text, font_name, font_size, width, height):
+    """
+    True when every wrapped line is drawn by _draw_text_in_box.
+
+    Uses the same wrap and baseline walk as drawing. A line whose glyph
+    width still exceeds the box (unbreakable character) does not fit.
+    """
+    if not text:
+        return True
+    if width <= 0 or height <= 0 or font_size <= 0:
+        return False
+
+    lines = wrap_field_text(text, font_name, font_size, width)
+    line_height = font_size * FIELD_TEXT_LINE_HEIGHT
+    current_y = height - font_size
+    for line in lines:
+        if current_y < 0:
+            return False
+        if pdfmetrics.stringWidth(line, font_name, font_size) > width:
+            return False
+        current_y -= line_height
+    return True
+
+def resolve_fitting_font_size(text, font_name, base_font_size_px, content_width, content_height, scale):
+    """
+    Largest CSS-px size from 1 through base_font_size_px that fits.
+
+    Measurement is in PDF units via frontend_px_to_pdf, matching
+    _draw_text_in_box. The returned value is still CSS px. It is never
+    larger than base_font_size_px. Empty text keeps the base size.
+    """
+    base = float(base_font_size_px)
+    if not text:
+        return base
+    if not (base > MIN_FIELD_FONT_SIZE):
+        return base
+
+    def fits_px(size_px):
+        return text_fits_in_box(
+            text,
+            font_name,
+            frontend_px_to_pdf(size_px, scale),
+            content_width,
+            content_height,
+        )
+
+    if fits_px(base):
+        return base
+
+    floored = int(math.floor(base))
+    hi = floored - 1 if floored >= base else floored
+    if hi < MIN_FIELD_FONT_SIZE:
+        return float(MIN_FIELD_FONT_SIZE)
+
+    lo = MIN_FIELD_FONT_SIZE
+    best = MIN_FIELD_FONT_SIZE
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        if fits_px(mid):
+            best = mid
+            lo = mid + 1
+        else:
+            hi = mid - 1
+    return float(best)
+
 def _draw_text_in_box(c, text, x, y, width, height, font_size, font_name):
     """
     Draw wrapped text inside a box and clip overflow without painting the box.
@@ -284,13 +353,17 @@ def generate_submission_pdf(submission, dest_field="pdf"):
         y_bottom = page_h - y_top - h
 
         field_height_px = (float(pos.get("height") or 0) / 100.0) * image_h
-        font_size_px = resolve_field_font_size(field, field_height_px)
-        font_size_pdf = frontend_px_to_pdf(font_size_px, scale)
+        base_font_px = resolve_field_font_size(field, field_height_px)
 
         content_x = x + padding_pdf
         content_y = y_bottom + padding_pdf
         content_w = max(0.0, w - padding_pdf * 2)
         content_h = max(0.0, h - padding_pdf * 2)
+
+        font_size_px = resolve_fitting_font_size(
+            value, font_name, base_font_px, content_w, content_h, scale
+        )
+        font_size_pdf = frontend_px_to_pdf(font_size_px, scale)
 
         _draw_text_in_box(
             c, value, content_x, content_y, content_w, content_h, font_size_pdf, font_name
