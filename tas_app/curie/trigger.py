@@ -6,9 +6,19 @@ import logging
 from typing import Any
 
 import requests
+from django.conf import settings
 from django.db import transaction
 
-from tas_app.curie.constants import ORIGIN_TAS
+from tas_app.curie.constants import (
+    ASSIGNMENT_TYPE_CVB,
+    ASSIGNMENT_TYPE_EXPLORATION,
+    ASSIGNMENT_TYPE_PLANNER,
+    ASSIGNMENT_TYPE_RESUME,
+    CVB_COMPONENT_IDS,
+    ORIGIN_TAS,
+)
+from tas_app.curie.exploration import exploration_components
+from tas_app.curie.planner import planner_components
 from tas_app.curie.metrics import record_trigger_accepted
 from tas_app.curie.settings import (
     auth_header_name,
@@ -64,10 +74,47 @@ def _combine_swot_reflection(payload: dict[str, dict[str, str]]) -> None:
     }
 
 
+def _cvb_components(payload: dict[str, dict[str, str]]) -> dict[str, dict[str, str]]:
+    def combined(label, field_ids):
+        return {
+            "label": label,
+            "answer": "\n\n".join(
+                f"{payload[field_id]['label']}: {payload[field_id]['answer']}"
+                for field_id in field_ids
+            ),
+        }
+
+    components = {}
+    for goal, heading, intro in (
+        ("a", "Goal A", ("cv-goal-a-name", "cv-goal-a-excite")),
+        ("b", "Goal B", ("cv-goal-b-name", "cv-goal-b-why", "cv-goal-b-when")),
+    ):
+        components[intro[0]] = combined(f"Career {heading}", intro)
+        if goal == "a":
+            components["cv-goal-a-benefit"] = payload["cv-goal-a-benefit"]
+        milestones = [f"cv-{goal}-{year}-action" for year in (1, 3, 5)]
+        for field_id in milestones:
+            components[field_id] = payload[field_id]
+        components[f"cv-{goal}-progress-indicators"] = combined(
+            f"{heading}: Progress Indicators",
+            [f"cv-{goal}-{year}-proof" for year in (1, 3, 5)],
+        )
+        components[f"cv-{goal}-milestone-progression"] = combined(
+            f"{heading}: Milestone Progression Logic", milestones,
+        )
+    for field_id in ("cv-change", "cv-strengths", "cv-constant", "cv-first-step-answer"):
+        components[field_id] = payload[field_id]
+    return {field_id: components[field_id] for field_id in CVB_COMPONENT_IDS}
+
+
 def build_trigger_form_data(submission: Submission) -> dict[str, dict[str, str]]:
     """Map TAS string answers onto the CURIE {label, answer} objects."""
     template = submission.template_block.template
     form_data = submission.form_data or {}
+    if template.template_type.slug == ASSIGNMENT_TYPE_RESUME:
+        from tas_app.curie.resume import resume_components
+
+        return resume_components(form_data)
     fields = template.active_fields() if hasattr(template, "active_fields") else template.fields or []
     payload = {}
     for field in fields:
@@ -78,6 +125,12 @@ def build_trigger_form_data(submission: Submission) -> dict[str, dict[str, str]]
             "label": str(field.get("label") or field_id),
             "answer": _field_answer(form_data, field_id),
         }
+    if template.template_type.slug == ASSIGNMENT_TYPE_CVB:
+        return _cvb_components(payload)
+    if template.template_type.slug == ASSIGNMENT_TYPE_PLANNER:
+        return planner_components(payload)
+    if template.template_type.slug == ASSIGNMENT_TYPE_EXPLORATION:
+        return exploration_components(payload)
     if payload:
         if template.template_type.slug == SWOT_ASSIGNMENT_TYPE:
             _combine_swot_reflection(payload)
@@ -90,8 +143,8 @@ def build_trigger_form_data(submission: Submission) -> dict[str, dict[str, str]]
     return payload
 
 
-def build_callback_url(trigger_id, *, request=None) -> str:
-    base = callback_base_url().rstrip("/")
+def build_callback_url(trigger_id, *, request=None, base_url=None) -> str:
+    base = (base_url or callback_base_url()).rstrip("/")
     if not base and request is not None:
         base = request.build_absolute_uri("/").rstrip("/")
     if not base:
@@ -106,20 +159,39 @@ def build_trigger_payload(
     request=None,
     callback_url: str | None = None,
 ) -> dict[str, Any]:
-    return {
+    assignment_type = submission.template_block.template.template_type.slug
+    resume_callback_base = (
+        getattr(settings, "TAS_RESUME_CURIE_CALLBACK_BASE_URL", None)
+        if assignment_type == ASSIGNMENT_TYPE_RESUME else None
+    )
+    payload = {
         "trigger_id": str(review.trigger_id),
         "user_id": str(submission.student_id),
         "origin": ORIGIN_TAS,
         "user_query": None,
-        "assignment_type": submission.template_block.template.template_type.slug,
+        "assignment_type": assignment_type,
         "assignment_id": str(submission.template_block_id),
         "submission_id": str(submission.id),
         "submission_version_number": int(review.submission_version_number),
         "course_id": str(submission.course_key),
         "usage_key": str(submission.usage_key),
         "form_data": build_trigger_form_data(submission),
-        "callback_url": callback_url or build_callback_url(review.trigger_id, request=request),
+        "callback_url": callback_url or build_callback_url(review.trigger_id, request=request, base_url=resume_callback_base),
     }
+    if payload["assignment_type"] == ASSIGNMENT_TYPE_RESUME:
+        from tas_app.curie.resume_storage import curie_resume_pdf_url
+
+        callback = payload["callback_url"]
+        if not callback.endswith("/callback/"):
+            raise ValueError("The Resume review callback URL must end in /callback/.")
+        payload["attachments"] = [
+            {
+                "type": "resume_pdf",
+                "content_type": "application/pdf",
+                "url": curie_resume_pdf_url(callback, review.trigger_id),
+            }
+        ]
+    return payload
 
 
 def send_trigger(payload: dict[str, Any]) -> int:

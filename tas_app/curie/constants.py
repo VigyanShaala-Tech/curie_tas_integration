@@ -31,6 +31,20 @@ SOURCE_CURIE = "curie"
 
 ORIGIN_TAS = "tas"
 ASSIGNMENT_TYPE_SWOT = "swot"
+ASSIGNMENT_TYPE_CVB = "career-vision-board"
+ASSIGNMENT_TYPE_EXPLORATION = "career-exploration"
+ASSIGNMENT_TYPE_PLANNER = "career-planner"
+ASSIGNMENT_TYPE_RESUME = "resume"
+
+CVB_COMPONENT_IDS = (
+    "cv-goal-a-name", "cv-goal-a-benefit",
+    "cv-a-1-action", "cv-a-3-action", "cv-a-5-action",
+    "cv-a-progress-indicators", "cv-a-milestone-progression",
+    "cv-goal-b-name",
+    "cv-b-1-action", "cv-b-3-action", "cv-b-5-action",
+    "cv-b-progress-indicators", "cv-b-milestone-progression",
+    "cv-change", "cv-strengths", "cv-constant", "cv-first-step-answer",
+)
 
 DEFAULT_COMPONENT_PASS_THRESHOLD = 6.0
 DEFAULT_SLOW_REVIEW_SECONDS = 300
@@ -51,4 +65,9 @@ LEARNER_FAILURE_DETAIL = "CURIE could not complete this review. Please try again
 TRIGGER_RETRY_COUNTDOWNS = (15, 60, 240)
 TRIGGER_RETRY_JITTER_RATIO = 0.2
 
-ELIGIBLE_ASSIGNMENT_TYPES = frozenset({ASSIGNMENT_TYPE_SWOT})
+ELIGIBLE_ASSIGNMENT_TYPES = frozenset({
+    ASSIGNMENT_TYPE_SWOT,
+    ASSIGNMENT_TYPE_CVB,
+    ASSIGNMENT_TYPE_PLANNER,
+    ASSIGNMENT_TYPE_EXPLORATION,
+})

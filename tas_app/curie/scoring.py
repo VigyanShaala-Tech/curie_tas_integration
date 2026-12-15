@@ -50,7 +50,7 @@ def all_component_scores(
     field_feedback: Sequence[Mapping[str, Any]],
 ) -> list[float]:
     """Gate mean plus every positive-weight field mean. Weight-zero fields are skipped."""
-    scores = [average_criterion_scores(gate_criterion_scores)]
+    scores = [average_criterion_scores(gate_criterion_scores)] if gate_criterion_scores else []
     for entry in field_feedback:
         field_score = component_score(entry)
         if field_score is not None:
@@ -66,7 +66,7 @@ def compute_verdict(
 ) -> str:
     """Reject when the minimum component score is below the configured pass threshold."""
     scores = all_component_scores(gate_criterion_scores, field_feedback)
-    if min(scores) < threshold:
+    if not scores or min(scores) < threshold:
         return VERDICT_REJECTED
     return VERDICT_ACCEPTED
 

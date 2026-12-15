@@ -9,6 +9,11 @@ from django.db import transaction
 from django.utils import timezone
 
 from tas_app.curie.constants import (
+    ASSIGNMENT_TYPE_CVB,
+    ASSIGNMENT_TYPE_EXPLORATION,
+    ASSIGNMENT_TYPE_PLANNER,
+    ASSIGNMENT_TYPE_RESUME,
+    CVB_COMPONENT_IDS,
     HUMAN_SUPERSEDED_DETAIL,
     RESULT_ERROR,
     RESULT_SUCCESS,
@@ -17,7 +22,9 @@ from tas_app.curie.constants import (
     STATUS_READY,
     VERDICT_ACCEPTED,
 )
+from tas_app.curie.exploration import EXPLORATION_WEIGHTS
 from tas_app.curie.metrics import record_callback_outcome
+from tas_app.curie.planner import PLANNER_WEIGHTS
 from tas_app.curie.policy import feedback_source_for, feedback_status_for
 from tas_app.curie.projection import apply_curie_success, store_curie_success
 from tas_app.curie.settings import auth_header_name, auto_publish, shared_secret
@@ -35,6 +42,11 @@ OUTCOME_HTTP_STATUS = {
     "failed": 200,
     "stale": 409,
     "conflict": 409,
+}
+
+WEIGHTED_WORKSHEET_RUBRICS = {
+    ASSIGNMENT_TYPE_PLANNER: ("Career Planner", PLANNER_WEIGHTS),
+    ASSIGNMENT_TYPE_EXPLORATION: ("Career Exploration", EXPLORATION_WEIGHTS),
 }
 
 
@@ -107,10 +119,26 @@ def apply_callback(review: CurieReview, raw_payload: dict, *, after_success=None
         allowed_ids = submitted_field_ids(review)
         if raw_payload.get("result") == RESULT_SUCCESS and not allowed_ids:
             raise CallbackValidationError("Stored trigger payload has no submitted field IDs.")
+        assignment_type = (review.trigger_payload or {}).get("assignment_type")
+        is_cvb = assignment_type == ASSIGNMENT_TYPE_CVB
         payload = validate_callback_payload(
             raw_payload,
             allowed_field_ids=allowed_ids or None,
+            gate_required=assignment_type not in (ASSIGNMENT_TYPE_CVB, ASSIGNMENT_TYPE_RESUME),
+            require_positive_weights=is_cvb,
         )
+
+        rubric = WEIGHTED_WORKSHEET_RUBRICS.get(assignment_type)
+        if rubric and payload["result"] == RESULT_SUCCESS:
+            name, weights = rubric
+            rows_by_id = {row["field_id"]: row for row in payload["field_feedback"]}
+            if {field_id: row["weight"] for field_id, row in rows_by_id.items()} != weights:
+                raise CallbackValidationError(f"{name} feedback must match the rubric rows and weights.")
+            payload["field_feedback"] = [rows_by_id[field_id] for field_id in weights]
+        if is_cvb and payload["result"] == RESULT_SUCCESS:
+            # JSON object key order can change when the frozen packet is stored in MySQL.
+            rows_by_id = {row["field_id"]: row for row in payload["field_feedback"]}
+            payload["field_feedback"] = [rows_by_id[field_id] for field_id in CVB_COMPONENT_IDS]
 
         if str(payload["trigger_id"]) != str(review.trigger_id):
             raise CallbackValidationError("trigger_id does not match the callback URL.")

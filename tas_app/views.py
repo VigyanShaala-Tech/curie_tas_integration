@@ -538,6 +538,11 @@ class TemplateBlockDetailView(APIView):
             "course_id": str(template_block.course_key),
             "templates": templates_data,
         }
+        from tas_app.curie.resume_launch import resume_builder_launch_path
+
+        launch_path = resume_builder_launch_path(request.user, template_block)
+        if launch_path:
+            data["resume_builder_launch_path"] = launch_path
         return Response(data, status=status.HTTP_200_OK)
 
 
@@ -695,8 +700,20 @@ class LearnerSubmissionDetailAPIView(APIView):
 
         current_review = resolve_review_for_read(submission)
 
-        # Build absolute PDF URL if a file exists, else None
-        pdf_url = request.build_absolute_uri(submission.pdf.url) if submission.pdf else None
+        from tas_app.curie.constants import ASSIGNMENT_TYPE_RESUME
+        from tas_app.curie.resume import RESUME_FIELDS
+        from tas_app.curie.resume_storage import staff_resume_pdf_url
+
+        is_resume = submission.template_block.template.template_type.slug == ASSIGNMENT_TYPE_RESUME
+
+        def pdf_link(file, version):
+            if not file:
+                return None
+            if is_resume:
+                return staff_resume_pdf_url(request, submission, version)
+            return request.build_absolute_uri(file.url)
+
+        pdf_url = pdf_link(submission.pdf, submission.version_number)
 
         # Include active feedback plus immutable history. A projection from an
         # older attempt is history-only while the current attempt is in CURIE.
@@ -757,7 +774,7 @@ class LearnerSubmissionDetailAPIView(APIView):
             .order_by("-version_number")
             .only("version_number", "saved_at", "form_data", "pdf")
         ):
-            v_pdf_url = request.build_absolute_uri(v.pdf.url) if v.pdf else None
+            v_pdf_url = pdf_link(v.pdf, v.version_number)
             version_history.append(
                 {
                     "version_number": v.version_number,
@@ -769,7 +786,7 @@ class LearnerSubmissionDetailAPIView(APIView):
 
         # Build field_id → label map from the linked template so the frontend
         # can display human-readable labels instead of raw field IDs.
-        template_fields = {}
+        template_fields = dict(RESUME_FIELDS) if is_resume else {}
         try:
             for field in submission.template_block.template.fields:
                 template_fields[field["id"]] = field.get("label", field["id"])
@@ -976,7 +993,7 @@ class InstructorFeedbackAPIView(APIView):
                         gate_scores = validate_criterion_scores(
                             structured_input.get("gate_criterion_scores"),
                             label="gate_criterion_scores",
-                        )
+                        ) if review.gate_criterion_scores else []
                         field_feedback = validate_field_feedback(
                             structured_input.get("field_feedback"),
                             allowed_field_ids=allowed_ids,

@@ -24,6 +24,7 @@ import logging
 from pathlib import Path
 
 from django.core.files.base import ContentFile
+from reportlab.lib.pagesizes import A4
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
@@ -187,7 +188,7 @@ def _wrap_paragraph(paragraph, font_name, font_size, max_width):
         lines.append("")
     return lines
 
-def _draw_text_in_box(c, text, x, y, width, height, font_size, font_name):
+def _draw_text_in_box(c, text, x, y, width, height, font_size, font_name, page_y_range=None):
     """
     Draw wrapped text inside a box and clip overflow without painting the box.
 
@@ -209,62 +210,50 @@ def _draw_text_in_box(c, text, x, y, width, height, font_size, font_name):
     for line in lines:
         if current_y < y:
             break
-        c.drawString(x, current_y, line)
+        if page_y_range is None or (
+            current_y + font_size > page_y_range[0]
+            and current_y - font_size * 0.25 < page_y_range[1]
+        ):
+            c.drawString(x, current_y, line)
         current_y -= line_height
 
     c.restoreState()
 
-def generate_submission_pdf(submission, dest_field="pdf"):
-    """
-    Generates a PDF for the given Submission and saves it onto dest_field
-    ('pdf' = official submit artifact, 'preview_pdf' = Save as PDF preview).
+def worksheet_page_boxes(width, height, artwork_size, field_positions):
+    """Return (left, top, width, height) boxes in the original worksheet coordinates."""
+    art_width, art_height = artwork_size
+    a4_heights = (art_height / art_width) / (A4[1] / A4[0])
+    count = round(a4_heights)
+    # Stacked worksheet artwork has an integral number of A4 heights up to
+    # raster rounding. Keep custom aspect-ratio templates on their usual page.
+    if count < 2 or abs(a4_heights - count) > 0.02 * count:
+        return [(0, 0, width, height)]
 
-    The PDF page size matches the template's natural image dimensions (pixels → points).
-    Field values are placed using the same percentage coordinates as the frontend.
-    """
-    if dest_field not in ("pdf", "preview_pdf"):
-        raise ValueError("dest_field must be 'pdf' or 'preview_pdf'")
+    # Match the existing canvas's centered, contained artwork. Trim horizontal
+    # letterboxing so legacy SWOT artwork prints at full A4 size.
+    fit = min(width / art_width, height / art_height)
+    drawn_width, drawn_height = art_width * fit, art_height * fit
+    art_left = (width - drawn_width) / 2
+    art_top = (height - drawn_height) / 2
+    left, right = art_left, art_left + drawn_width
+    for pos in field_positions.values():
+        x = float(pos.get("x") or 0)
+        field_right = x + float(pos.get("width") or 0)
+        left = min(left, max(0, x / 100 * width))
+        right = max(right, min(width, field_right / 100 * width))
 
-    template = submission.template_block.template
-    form_data = submission.form_data or {}
-    fields = template.fields or []
-    field_positions = template.field_positions or {}
+    boundaries = [0]
+    boundaries.extend(art_top + drawn_height * index / count for index in range(1, count))
+    boundaries.append(height)
+    return [(left, top, right - left, bottom - top) for top, bottom in zip(boundaries, boundaries[1:])]
 
-    image_w = float(template.image_width or 794)
-    image_h = float(template.image_height or 1123)
 
-    # 1 template image pixel == 1 PDF point == 1 frontend CSS px on the
-    # natural-size canvas / Save as PDF page. Do not apply 72/96.
-    page_w = image_w
-    page_h = image_h
-    scale = image_to_pdf_scale(image_w, page_w)
-
+def _draw_fields(c, template, form_data, width, height, page_y_range):
+    # ReportLab uses bottom-left coordinates. The editor uses top-left percentages.
     font_name = get_field_font_name()
-    padding_pdf = frontend_px_to_pdf(FIELD_TEXT_PADDING_PX, scale)
-
-    buffer = io.BytesIO()
-    c = rl_canvas.Canvas(buffer, pagesize=(page_w, page_h))
-
-    # ── Background image ──────────────────────────────────────────────────────
-    if template.image:
-        image_path = template.image.path
-        try:
-            img_reader = ImageReader(image_path)
-            c.drawImage(
-                img_reader,
-                0,
-                0,
-                width=page_w,
-                height=page_h,
-                preserveAspectRatio=True,
-                anchor="c",
-            )
-        except Exception:
-            logger.warning("PDF background image missing or unreadable for submission %s", submission.id)
-
-    # ── Field values ──────────────────────────────────────────────────────────
-    # reportlab origin is bottom-left; frontend uses top-left percentages.
-    for field in fields:
+    padding = FIELD_TEXT_PADDING_PX
+    field_positions = template.field_positions or {}
+    for field in template.fields or []:
         field_id = field.get("id")
         value = form_data.get(field_id, "")
         if not value or not field_id:
@@ -274,28 +263,65 @@ def generate_submission_pdf(submission, dest_field="pdf"):
         if not pos:
             continue
 
-        x = (float(pos.get("x") or 0) / 100.0) * page_w
-        y_top = (float(pos.get("y") or 0) / 100.0) * page_h
-        w = (float(pos.get("width") or 0) / 100.0) * page_w
-        h = (float(pos.get("height") or 0) / 100.0) * page_h
+        x = (float(pos.get("x") or 0) / 100.0) * width
+        y_top = (float(pos.get("y") or 0) / 100.0) * height
+        w = (float(pos.get("width") or 0) / 100.0) * width
+        h = (float(pos.get("height") or 0) / 100.0) * height
         if w <= 0 or h <= 0:
             continue
 
-        y_bottom = page_h - y_top - h
-
-        field_height_px = (float(pos.get("height") or 0) / 100.0) * image_h
-        font_size_px = resolve_field_font_size(field, field_height_px)
-        font_size_pdf = frontend_px_to_pdf(font_size_px, scale)
-
-        content_x = x + padding_pdf
-        content_y = y_bottom + padding_pdf
-        content_w = max(0.0, w - padding_pdf * 2)
-        content_h = max(0.0, h - padding_pdf * 2)
-
+        y_bottom = height - y_top - h
+        if page_y_range and (y_bottom >= page_y_range[1] or y_bottom + h <= page_y_range[0]):
+            continue
         _draw_text_in_box(
-            c, value, content_x, content_y, content_w, content_h, font_size_pdf, font_name
+            c, value, x + padding, y_bottom + padding,
+            max(0.0, w - padding * 2), max(0.0, h - padding * 2),
+            resolve_field_font_size(field, h), font_name, page_y_range,
         )
 
+
+def generate_submission_pdf(submission, dest_field="pdf"):
+    """Save the official or preview PDF using the worksheet's original page breaks."""
+    if dest_field not in ("pdf", "preview_pdf"):
+        raise ValueError("dest_field must be 'pdf' or 'preview_pdf'")
+
+    template = submission.template_block.template
+    width = float(template.image_width or 794)
+    height = float(template.image_height or 1123)
+    image = None
+    artwork_size = (width, height)
+    if template.image:
+        try:
+            image = ImageReader(template.image.path)
+            artwork_size = image.getSize()
+            image.getRGBData()
+        except Exception:
+            image = None
+            logger.warning("PDF background image missing or unreadable for submission %s", submission.id)
+
+    boxes = worksheet_page_boxes(width, height, artwork_size, template.field_positions or {})
+    paginated = len(boxes) > 1
+    page_width, page_height = A4 if paginated else (width, height)
+    buffer = io.BytesIO()
+    c = rl_canvas.Canvas(buffer, pagesize=(page_width, page_height))
+    for left, top, box_width, box_height in boxes:
+        bottom = height - top - box_height
+        scale = min(page_width / box_width, page_height / box_height)
+        c.saveState()
+        c.translate((page_width - box_width * scale) / 2, (page_height - box_height * scale) / 2)
+        c.scale(scale, scale)
+        c.translate(-left, -bottom)
+        clip = c.beginPath()
+        clip.rect(left, bottom, box_width, box_height)
+        c.clipPath(clip, stroke=0, fill=0)
+        if image:
+            c.drawImage(image, 0, 0, width=width, height=height, preserveAspectRatio=True, anchor="c")
+        _draw_fields(
+            c, template, submission.form_data or {}, width, height,
+            (bottom, bottom + box_height) if paginated else None,
+        )
+        c.restoreState()
+        c.showPage()
     c.save()
     buffer.seek(0)
 

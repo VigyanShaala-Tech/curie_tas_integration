@@ -133,6 +133,38 @@ class CurieAtomicSubmitTest(TestCase):
         submission.refresh_from_db()
         self.assertEqual(submission.version_number, 11)
 
+    @patch("tas_app.curie.celery_tasks.deliver_curie_trigger.delay")
+    def test_unchanged_reattempt_keeps_version_and_attempt_count(self, queue_trigger):
+        previous = {"goal": "A goal\nA plan", "strength": "Persistence"}
+        submission = _swot_submission(
+            status=Submission.STATUS_REJECTED, version_number=2, form_data=previous,
+        )
+        submission.create_version_snapshot()
+        InstructorFeedbackFactory(submission=submission, source=SOURCE_CURIE, status="rejected")
+        CurieReview.objects.create(
+            submission=submission,
+            submission_version_number=2,
+            status=CurieReview.STATUS_READY,
+            verdict=CurieReview.VERDICT_REJECTED,
+        )
+        for unchanged in (previous, {"goal": "  A goal\r\nA plan ", "strength": "Persistence", "reflection": " "}):
+            with self.captureOnCommitCallbacks(execute=True):
+                response = _post_submit(submission, unchanged)
+            self.assertEqual(response.status_code, 409)
+            self.assertEqual(response.data["detail"], "Change at least one answer before resubmitting.")
+        submission.refresh_from_db()
+        self.assertEqual(submission.version_number, 2)
+        self.assertEqual(submission.form_data, previous)
+        self.assertEqual(submission.tas_submission_versions.count(), 1)
+        self.assertEqual(submission.curie_reviews.count(), 1)
+        queue_trigger.assert_not_called()
+
+        with self.captureOnCommitCallbacks(execute=True):
+            response = _post_submit(submission, {**previous, "goal": "A revised plan"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(submission.curie_reviews.count(), 2)
+        queue_trigger.assert_called_once()
+
     def test_failed_reviews_do_not_consume_cap(self):
         submission = _swot_submission(status=Submission.STATUS_SUBMITTED, version_number=2)
         CurieReview.objects.create(
@@ -142,7 +174,7 @@ class CurieAtomicSubmitTest(TestCase):
         )
         with patch("tas_app.curie.celery_tasks.deliver_curie_trigger.delay"):
             with self.captureOnCommitCallbacks(execute=True):
-                response = _post_submit(submission, {"goal": "retry after failure"})
+                response = _post_submit(submission, submission.form_data)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(CurieReview.objects.filter(submission=submission).count(), 2)
         submission.refresh_from_db()
@@ -229,8 +261,12 @@ class CurieAtomicSubmitTest(TestCase):
 
         reopen_response = _reopen(submission)
         self.assertEqual(reopen_response.status_code, 200)
+        self.assertEqual(reopen_response.data["reattempt_baseline"], submission.form_data)
         feedback.refresh_from_db()
         self.assertEqual(feedback.status, STATUS_PENDING)
+        response = _post_submit(submission, submission.form_data)
+        self.assertEqual(response.status_code, 409)
+        self.assertFalse(submission.curie_reviews.exists())
 
         revised_data = {**submission.form_data, "goal": "revised human attempt"}
         with patch("tas_app.curie.celery_tasks.deliver_curie_trigger.delay"):

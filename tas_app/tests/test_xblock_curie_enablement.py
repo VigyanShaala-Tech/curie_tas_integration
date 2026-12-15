@@ -30,12 +30,47 @@ class StudioCurieEnablementTest(TestCase):
 
         self.assertTrue(block.curie_enabled)
 
-    def test_new_non_swot_assignment_keeps_curie_disabled(self):
+    def test_new_career_vision_board_assignment_enables_curie(self):
+        template = TemplateFactory(
+            template_type=TemplateTypeFactory(name="Career Vision Board", slug="career-vision-board"),
+        )
+
+        block = self._upsert(template=template, block_id="new-cvb")
+
+        self.assertTrue(block.curie_enabled)
+
+        block.curie_enabled = False
+        block.save(update_fields=["curie_enabled"])
+
+        resaved = self._upsert(template=template, block_id="new-cvb")
+
+        self.assertEqual(resaved.pk, block.pk)
+        self.assertFalse(resaved.curie_enabled)
+
+    def test_new_unsupported_assignment_keeps_curie_disabled(self):
         template = TemplateFactory(template_type=TemplateTypeFactory(name="Essay", slug="essay"))
 
         block = self._upsert(template=template, block_id="new-essay")
 
         self.assertFalse(block.curie_enabled)
+
+    def test_new_career_planner_assignment_enables_curie(self):
+        template = TemplateFactory(
+            template_type=TemplateTypeFactory(name="Career Planner", slug="career-planner"),
+        )
+
+        block = self._upsert(template=template, block_id="new-planner")
+
+        self.assertTrue(block.curie_enabled)
+
+    def test_new_career_exploration_assignment_enables_curie(self):
+        template = TemplateFactory(
+            template_type=TemplateTypeFactory(name="Career Exploration", slug="career-exploration"),
+        )
+
+        block = self._upsert(template=template, block_id="new-exploration")
+
+        self.assertTrue(block.curie_enabled)
 
     def test_studio_resave_preserves_manual_disable(self):
         template = TemplateFactory(template_type=TemplateTypeFactory(name="SWOT", slug="swot"))

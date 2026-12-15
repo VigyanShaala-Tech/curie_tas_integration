@@ -161,6 +161,7 @@ class StudentSubmissionResponseSerializer(serializers.ModelSerializer):
     is_slow_pending = serializers.SerializerMethodField()
     submission_attempt_count = serializers.SerializerMethodField()
     at_max_attempts = serializers.SerializerMethodField()
+    reattempt_baseline = serializers.SerializerMethodField()
     created_at = serializers.DateTimeField(source="created", read_only=True)
     updated_at = serializers.DateTimeField(source="modified", read_only=True)
 
@@ -183,6 +184,7 @@ class StudentSubmissionResponseSerializer(serializers.ModelSerializer):
             "is_slow_pending",
             "submission_attempt_count",
             "at_max_attempts",
+            "reattempt_baseline",
             "created_at",
             "updated_at",
         ]
@@ -266,6 +268,11 @@ class StudentSubmissionResponseSerializer(serializers.ModelSerializer):
 
     def get_at_max_attempts(self, obj):
         return self._curie_fields(obj)["at_max_attempts"]
+
+    def get_reattempt_baseline(self, obj):
+        from tas_app.curie.submit import reattempt_baseline
+
+        return reattempt_baseline(obj)
 
     def _curie_fields(self, obj):
         cached = getattr(obj, "_curie_read_fields", None)

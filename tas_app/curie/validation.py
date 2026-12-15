@@ -134,10 +134,20 @@ def validate_field_feedback(
     return normalized
 
 
+def validate_gate_scores(raw_scores: Any, *, required: bool) -> list[dict[str, Any]]:
+    if not required and (raw_scores is None or raw_scores == []):
+        return []
+    if not required:
+        raise CallbackValidationError("This assignment does not have a gate score.")
+    return validate_criterion_scores(raw_scores, label="gate_criterion_scores")
+
+
 def validate_callback_payload(
     payload: Mapping[str, Any],
     *,
     allowed_field_ids: Sequence[str] | None = None,
+    gate_required: bool = True,
+    require_positive_weights: bool = False,
 ) -> dict[str, Any]:
     """Return a normalized callback dict or raise CallbackValidationError."""
     body = _require_mapping(payload, "callback")
@@ -176,11 +186,15 @@ def validate_callback_payload(
     overall = body.get("overall_feedback")
     if not isinstance(overall, str) or not overall.strip():
         raise CallbackValidationError("overall_feedback is required when result is success.")
-    gate = validate_criterion_scores(body.get("gate_criterion_scores"), label="gate_criterion_scores")
+    gate = validate_gate_scores(body.get("gate_criterion_scores"), required=gate_required)
     fields = validate_field_feedback(
         body.get("field_feedback"),
         allowed_field_ids=allowed_field_ids,
     )
+    if require_positive_weights and any(entry["weight"] == 0 for entry in fields):
+        raise CallbackValidationError("Every CVB rubric row must have a positive weight.")
+    if not gate_required and not any(row["weight"] > 0 for row in fields):
+        raise CallbackValidationError("A successful review requires at least one scored row.")
     normalized.update(
         {
             "gate_criterion_scores": gate,
