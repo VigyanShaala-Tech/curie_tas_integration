@@ -114,6 +114,17 @@ class CurieAtomicSubmitTest(TestCase):
         self.assertEqual(submission.version_number, 2)
         self.assertEqual(CurieReview.objects.filter(submission=submission).count(), 1)
 
+    @override_settings(CURIE_ENABLED=False)
+    def test_approved_cannot_resubmit_through_legacy_path(self):
+        submission = _swot_submission(status=Submission.STATUS_APPROVED, version_number=2)
+        response = _post_submit(submission, {"goal": "try again"})
+
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("cannot be resubmitted", response.data["detail"])
+        submission.refresh_from_db()
+        self.assertEqual(submission.status, Submission.STATUS_APPROVED)
+        self.assertEqual(submission.version_number, 2)
+
     def test_pending_submit_does_not_allocate_a_second_attempt(self):
         submission = _swot_submission(status=Submission.STATUS_SUBMITTED, version_number=2)
         CurieReview.objects.create(submission=submission, submission_version_number=2)

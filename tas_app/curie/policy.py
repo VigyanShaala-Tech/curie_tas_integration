@@ -81,8 +81,16 @@ def assert_create_status_allowed(block: Any, new_status: str) -> None:
 
 
 def assert_student_patch_allowed(submission: Submission, *, is_reopen: bool) -> None:
-    """Block approved/rejected → draft except legacy human reopen, and cap-gate reopen."""
-    if not is_submission_curie_eligible(submission):
+    """Protect CURIE attempts when either enablement flag is switched off."""
+    if not is_reopen and submission.status not in (Submission.STATUS_APPROVED, Submission.STATUS_REJECTED):
+        return
+
+    source = feedback_source_for(submission)
+    if (
+        not is_submission_curie_eligible(submission)
+        and source != InstructorFeedback.SOURCE_CURIE
+        and current_review(submission) is None
+    ):
         return
 
     if is_reopen:
@@ -92,18 +100,17 @@ def assert_student_patch_allowed(submission: Submission, *, is_reopen: bool) -> 
                 "Maximum CURIE submission attempts reached.",
                 status_code=409,
             )
-        if feedback_source_for(submission) == InstructorFeedback.SOURCE_CURIE:
+        if source == InstructorFeedback.SOURCE_CURIE:
             raise CuriePolicyError(
                 "CURIE-owned feedback cannot be reopened. Resubmit instead.",
                 status_code=409,
             )
         return
 
-    if submission.status in (Submission.STATUS_APPROVED, Submission.STATUS_REJECTED):
-        raise CuriePolicyError(
-            "Cannot return an approved or rejected submission to draft.",
-            status_code=409,
-        )
+    raise CuriePolicyError(
+        "Cannot return an approved or rejected submission to draft.",
+        status_code=409,
+    )
 
 
 def assert_curie_feedback_withdrawable(submission: Submission) -> None:

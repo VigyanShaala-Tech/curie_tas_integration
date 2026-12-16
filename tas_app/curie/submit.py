@@ -126,6 +126,8 @@ def _bump_to_submitted(submission: Submission, *, pdf=None) -> None:
 
 
 def _legacy_finalize(submission: Submission, form_data: Any) -> Submission:
+    if submission.status == Submission.STATUS_APPROVED:
+        raise CurieSubmitError("Accepted submissions cannot be resubmitted.")
     if submission.status == Submission.STATUS_SUBMITTED:
         raise CurieSubmitError("This submission is already submitted.")
     _apply_form_data(submission, form_data, required=False)

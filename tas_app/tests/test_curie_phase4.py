@@ -656,6 +656,46 @@ class CurieLegacyWriteGuardTest(TestCase):
             submission.refresh_from_db()
             self.assertNotEqual(submission.status, Submission.STATUS_DRAFT)
 
+    def test_disabling_curie_keeps_approved_curie_attempts_locked(self):
+        for globally_enabled, block_enabled, source in (
+            (False, True, SOURCE_CURIE),
+            (True, False, SOURCE_HUMAN),
+        ):
+            with self.subTest(globally_enabled=globally_enabled, block_enabled=block_enabled, source=source):
+                submission = _swot_submission(status=Submission.STATUS_APPROVED, version_number=2)
+                submission.template_block.curie_enabled = block_enabled
+                submission.template_block.save(update_fields=["curie_enabled"])
+                CurieReview.objects.create(
+                    submission=submission,
+                    submission_version_number=2,
+                    status=CurieReview.STATUS_READY,
+                    verdict=CurieReview.VERDICT_ACCEPTED,
+                )
+                feedback = InstructorFeedbackFactory(
+                    submission=submission,
+                    source=source,
+                    status=STATUS_APPROVED,
+                    submission_version_number=2,
+                )
+
+                with override_settings(CURIE_ENABLED=globally_enabled):
+                    response = _auth(
+                        StudentSubmissionDetailAPIView.as_view(),
+                        submission.student,
+                        "patch",
+                        f"/tas/api/v1/student-submission/{submission.pk}/",
+                        pk=submission.pk,
+                        data={"form_data": {"goal": "edit accepted attempt"}},
+                    )
+
+                self.assertEqual(response.status_code, 409)
+                submission.refresh_from_db()
+                feedback.refresh_from_db()
+                self.assertEqual(submission.status, Submission.STATUS_APPROVED)
+                self.assertEqual(submission.version_number, 2)
+                self.assertEqual(feedback.status, STATUS_APPROVED)
+                self.assertEqual(feedback.source, source)
+
     def test_non_curie_block_retains_prior_human_feedback_on_draft_save(self):
         submission = _swot_submission(status=Submission.STATUS_REJECTED, version_number=2)
         submission.template_block.curie_enabled = False
@@ -684,17 +724,20 @@ class CurieLegacyWriteGuardTest(TestCase):
         submission = _swot_submission(status=Submission.STATUS_REJECTED, version_number=2)
         _ready_review(submission)
         InstructorFeedbackFactory(submission=submission, source=SOURCE_CURIE, status=STATUS_REJECTED)
-        response = _auth(
-            StudentSubmissionDetailAPIView.as_view(),
-            submission.student,
-            "patch",
-            f"/tas/api/v1/student-submission/{submission.pk}/",
-            pk=submission.pk,
-            data={"action": "reopen"},
-        )
-        self.assertEqual(response.status_code, 409)
-        submission.refresh_from_db()
-        self.assertEqual(submission.status, Submission.STATUS_REJECTED)
+        for enabled in (True, False):
+            with self.subTest(enabled=enabled), override_settings(CURIE_ENABLED=enabled):
+                response = _auth(
+                    StudentSubmissionDetailAPIView.as_view(),
+                    submission.student,
+                    "patch",
+                    f"/tas/api/v1/student-submission/{submission.pk}/",
+                    pk=submission.pk,
+                    data={"action": "reopen"},
+                )
+                self.assertEqual(response.status_code, 409)
+                submission.refresh_from_db()
+                self.assertEqual(submission.status, Submission.STATUS_REJECTED)
+                self.assertEqual(submission.version_number, 2)
 
     def test_withdraw_of_curie_owned_feedback_is_forbidden(self):
         submission = _swot_submission(status=Submission.STATUS_APPROVED, version_number=2)
