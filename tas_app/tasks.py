@@ -1,21 +1,31 @@
-from datetime import datetime
 import logging
 
 from celery import shared_task
+from common.djangoapps.track.event_transaction_utils import (
+    create_new_event_transaction_id,
+    set_event_transaction_type,
+)
 from common.djangoapps.util.date_utils import to_timestamp
-from django.contrib.auth.models import User
-from opaque_keys.edx.keys import CourseKey, UsageKey
+from django.utils import timezone
 from lms.djangoapps.courseware.models import StudentModule
-from lms.djangoapps.grades.tasks import recalculate_subsection_grade_v3
 from lms.djangoapps.grades.constants import ScoreDatabaseTableEnum
 from lms.djangoapps.grades.events import PROBLEM_SUBMITTED_EVENT_TYPE
-from common.djangoapps.track.event_transaction_utils import set_event_transaction_type, create_new_event_transaction_id
+from lms.djangoapps.grades.tasks import recalculate_subsection_grade_v3
+from opaque_keys.edx.keys import CourseKey, UsageKey
 
 log = logging.getLogger(__name__)
 
 
 @shared_task(bind=True, max_retries=3, default_retry_delay=30)
-def push_grade_to_lms(self, usage_key_str, course_key_str, student_id, earned, max_possible):
+def push_grade_to_lms(
+    self,
+    usage_key_str,
+    course_key_str,
+    student_id,
+    earned,
+    max_possible,
+    curie_trigger_id=None,
+):
     """
     Write earned/max_possible into StudentModule and trigger subsection grade
     recalculation so the LMS course gradebook reflects the change immediately.
@@ -31,7 +41,7 @@ def push_grade_to_lms(self, usage_key_str, course_key_str, student_id, earned, m
 
         # Persist the raw grade so the gradebook has a record even if the
         # student has never opened the XBlock page themselves.
-        student_module, created = StudentModule.objects.update_or_create(
+        student_module, _created = StudentModule.objects.update_or_create(
             module_state_key=usage_key,
             student_id=student_id,
             course_id=course_key,
@@ -46,18 +56,25 @@ def push_grade_to_lms(self, usage_key_str, course_key_str, student_id, earned, m
         # Ask the grades subsystem to propagate the new raw score up through
         # subsection and course totals.
         recalculate_subsection_grade_v3.apply_async(
-            kwargs=dict(
-                user_id=student_id,
-                course_id=str(course_key),
-                usage_id=str(usage_key),
-                only_if_higher=False,
-                score_deleted=False,
-                score_db_table=ScoreDatabaseTableEnum.courseware_student_module,
-                expected_modified_time=to_timestamp(student_module.modified),
-                event_transaction_id=str(create_new_event_transaction_id()),
-                event_transaction_type=PROBLEM_SUBMITTED_EVENT_TYPE,
-            )
+            kwargs={
+                "user_id": student_id,
+                "course_id": str(course_key),
+                "usage_id": str(usage_key),
+                "only_if_higher": False,
+                "score_deleted": False,
+                "score_db_table": ScoreDatabaseTableEnum.courseware_student_module,
+                "expected_modified_time": to_timestamp(student_module.modified),
+                "event_transaction_id": str(create_new_event_transaction_id()),
+                "event_transaction_type": PROBLEM_SUBMITTED_EVENT_TYPE,
+            }
         )
+
+        if curie_trigger_id:
+            from tas_app.models import CurieReview
+
+            CurieReview.objects.filter(trigger_id=curie_trigger_id).update(
+                grade_published_at=timezone.now()
+            )
 
         log.info(
             "Grade pushed to LMS: student_id=%s block=%s earned=%s/%s",

@@ -3,6 +3,8 @@ Tests that ``tas_app.signals.assignment_submitted`` fires exactly when a learner
 finalizes a submission.
 """
 
+from typing import ClassVar
+
 import factory
 from django.contrib.auth import get_user_model
 from django.test import TestCase
@@ -45,8 +47,8 @@ class TemplateFactory(factory.django.DjangoModelFactory):
     name = factory.Sequence(lambda n: f"Sig Template {n}")
     image_width = 1024
     image_height = 768
-    fields = [{"id": "answer", "label": "Answer", "active": True}]
-    field_positions = {"answer": {"x": 10, "y": 10}}
+    fields: ClassVar = [{"id": "answer", "label": "Answer", "active": True}]
+    field_positions: ClassVar = {"answer": {"x": 10, "y": 10}}
     created_by = factory.SubFactory(UserFactory)
 
 
@@ -69,7 +71,7 @@ class SubmissionFactory(factory.django.DjangoModelFactory):
     template_block = factory.SubFactory(TemplateBlockFactory)
     course_key = factory.LazyAttribute(lambda o: o.template_block.course_key)
     usage_key = factory.LazyAttribute(lambda o: o.template_block.usage_key)
-    form_data = {"answer": "draft text"}
+    form_data: ClassVar = {"answer": "draft text"}
     status = Submission.STATUS_DRAFT
     version_number = 1
 
@@ -167,7 +169,7 @@ class AssignmentSubmittedSignalTest(TestCase):
         self.addCleanup(assignment_submitted.disconnect, dispatch_uid="test-boom")
         submission = SubmissionFactory()
 
-        with self.assertLogs("tas_app.views", level="ERROR") as logs:
+        with self.assertLogs("tas_app.notifications", level="ERROR") as logs:
             response = self._submit(submission)
 
         self.assertEqual(response.status_code, 200)

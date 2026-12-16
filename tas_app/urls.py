@@ -2,6 +2,7 @@ from django.urls import path
 from .views import (
     BlockFeedbackOptionsAPIView,
     BlockSubmissionFilterOptionsAPIView,
+    CurieReviewCallbackAPIView,
     InstructorFeedbackAPIView,
     LearnerSubmissionDetailAPIView,
     LearnerSubmissionsAPIView,
@@ -21,10 +22,17 @@ from .views import (
     TemplatesListView,
     WithdrawFeedbackAPIView,
 )
+from tas_app.curie.attachments import CurieResumePDFAPIView, StaffResumePDFAPIView
+from tas_app.curie.resume_api import ResumeAccountLookupAPIView, ResumeReviewLookupAPIView, ResumeStatusAPIView, ResumeSubmissionAPIView
+from tas_app.curie.resume_artifacts import ResumeLearnerArtifactAPIView
+from tas_app.curie.api import AdminCurieReviewAPIView, StudentCurieReviewAPIView
+from tas_app.curie.resume_launch import launch_resume_builder, launch_resume_review
 
 app_name = "tas_app"
 
 urlpatterns = [
+    path("resume-builder/<int:block_id>/launch/", launch_resume_builder, name="resume-builder-launch"),
+    path("resume-builder/review-link/<uuid:pdf_id>/", launch_resume_review, name="resume-builder-review-link"),
     path("api/v1/template-types/", TemplateTypesListView.as_view(), name="template-types-list"),
     path("api/v1/template-types/<int:pk>/", TemplateTypesDetailView.as_view(), name="template-types-detail"),
     path("api/v1/templates/", TemplatesListView.as_view(), name="templates-list"),
@@ -67,6 +75,11 @@ urlpatterns = [
         StudentSubmissionVersionsAPIView.as_view(),
         name="student-submission-versions",
     ),
+    path(
+        "api/v1/student-submission/<int:pk>/curie-review/",
+        StudentCurieReviewAPIView.as_view(),
+        name="student-curie-review",
+    ),
     # Instructor: List ALL submissions for a given usage_key (block)
     path(
         "api/v1/block/<path:usage_key>/submissions/filter-options/",
@@ -97,6 +110,11 @@ urlpatterns = [
     ),
     # Instructor: Submit feedback for a specific learner submission (assess + feedback)
     path(
+        "api/v1/submissions/<int:pk>/curie-review/",
+        AdminCurieReviewAPIView.as_view(),
+        name="admin-curie-review",
+    ),
+    path(
         "api/v1/submissions/<int:pk>/feedback/",
         InstructorFeedbackAPIView.as_view(),
         name="submission-feedback",
@@ -106,5 +124,21 @@ urlpatterns = [
         "api/v1/submissions/<int:pk>/feedback/withdraw/",
         WithdrawFeedbackAPIView.as_view(),
         name="submission-feedback-withdraw",
+    ),
+    path("api/v1/resume-builder/<int:block_id>/lookup/", ResumeAccountLookupAPIView.as_view()),
+    path("api/v1/resume-builder/<int:block_id>/recover/", ResumeReviewLookupAPIView.as_view()),
+    path("api/v1/resume-builder/<int:block_id>/submit/", ResumeSubmissionAPIView.as_view()),
+    path("api/v1/resume-builder/status/", ResumeStatusAPIView.as_view()),
+    path("api/v1/resume-builder/artifact/", ResumeLearnerArtifactAPIView.as_view()),
+    path("api/v1/resume-builder/staff-pdf/<str:token>/", StaffResumePDFAPIView.as_view()),
+    path(
+        "api/v1/curie/reviews/<uuid:trigger_id>/resume-pdf/",
+        CurieResumePDFAPIView.as_view(),
+        name="curie-resume-pdf",
+    ),
+    path(
+        "api/v1/curie/reviews/<uuid:trigger_id>/callback/",
+        CurieReviewCallbackAPIView.as_view(),
+        name="curie-review-callback",
     ),
 ]

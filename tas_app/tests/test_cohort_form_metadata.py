@@ -8,7 +8,6 @@ from tas_app.utils.cohort_form_metadata import (
     metadata_fields_for_user,
 )
 
-
 SAMPLE_RESPONSE_DATA = {
     "college_name": "Example College",
     "university_name": "Example University",

@@ -1,11 +1,16 @@
 """Tests for submission PDF layout (aligned with frontend fieldLayout.ts)."""
 
+import io
+import re
 import uuid
 from unittest.mock import MagicMock
 
 from django.contrib.auth import get_user_model
+from django.core.files.base import ContentFile
 from django.test import TestCase
 from opaque_keys.edx.keys import CourseKey, UsageKey
+from PIL import Image
+from reportlab.lib.pagesizes import A4
 
 from tas_app.models import Submission, Template, TemplateBlock, TemplateType
 from tas_app.pdf_generator import (
@@ -20,9 +25,9 @@ from tas_app.pdf_generator import (
     resolve_field_font_size,
     resolve_fitting_font_size,
     text_fits_in_box,
+    worksheet_page_boxes,
     wrap_field_text,
 )
-
 
 User = get_user_model()
 
@@ -72,6 +77,39 @@ def _make_submission(fields, field_positions, form_data, image_width=800, image_
 
 
 class PdfGeneratorLayoutTest(TestCase):
+    def test_stacked_artwork_uses_a4_pages_for_submission_and_preview(self):
+        submission = _make_submission(
+            fields=[{"id": "first"}, {"id": "second"}],
+            field_positions={
+                "first": {"x": 30, "y": 20, "width": 30, "height": 5},
+                "second": {"x": 30, "y": 70, "width": 30, "height": 5},
+            },
+            form_data={"first": "First page response", "second": "Second page response"},
+            image_width=794,
+            image_height=1123,
+        )
+        template = submission.template_block.template
+        artwork = io.BytesIO()
+        Image.new("RGB", (1241, 3510), "white").save(artwork, format="PNG")
+        template.image.save("stacked-worksheet.png", ContentFile(artwork.getvalue()))
+
+        for dest_field in ("pdf", "preview_pdf"):
+            with self.subTest(dest_field=dest_field):
+                generate_submission_pdf(submission, dest_field=dest_field)
+                with getattr(submission, dest_field).open("rb") as pdf:
+                    page_sizes = re.findall(rb"/MediaBox\s*\[\s*0 0 (\S+) (\S+)\s*\]", pdf.read())
+                self.assertEqual(len(page_sizes), 2)
+                for width, height in page_sizes:
+                    self.assertAlmostEqual(float(width), A4[0], places=3)
+                    self.assertAlmostEqual(float(height), A4[1], places=3)
+
+    def test_worksheet_page_boxes_use_artwork_boundaries(self):
+        self.assertEqual(
+            worksheet_page_boxes(827, 3510, (827, 3510), {}),
+            [(0, 0, 827, 1170), (0, 1170, 827, 1170), (0, 2340, 827, 1170)],
+        )
+        self.assertEqual(worksheet_page_boxes(800, 1000, (800, 1000), {}), [(0, 0, 800, 1000)])
+
     def test_bundled_liberation_sans_exists(self):
         """Verify the project-controlled TTF is present for every environment."""
         self.assertTrue(

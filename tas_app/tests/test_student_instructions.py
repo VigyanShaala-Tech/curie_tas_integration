@@ -6,7 +6,6 @@ from pathlib import Path
 from django.template import Context, Engine
 from django.test import SimpleTestCase
 
-
 XBLOCK_STATIC = Path(__file__).resolve().parents[2] / "tas_xblock" / "static"
 TAS_CSS = XBLOCK_STATIC / "css" / "tas.css"
 TAS_HTML = XBLOCK_STATIC / "html" / "tas.html"
@@ -76,6 +75,17 @@ class StudentInstructionsCssTest(SimpleTestCase):
 
 
 class StudentInstructionsTemplateTest(SimpleTestCase):
+    def test_submitted_state_links_to_review_status(self):
+        html = _render_tas_html(MULTILINE_INSTRUCTIONS, "submitted")
+
+        self.assertIn("Assignment Status:</b> Under Review", html)
+        self.assertIn(
+            "Your assignment has been submitted. "
+            "Select View Assignment to check its review status.",
+            html,
+        )
+        self.assertIn('<a href="/submit" id="submit_assignment">View Assignment</a>', html)
+
     def test_multiline_plain_text_preserved_in_all_display_states(self):
         for status in INSTRUCTION_STATUSES:
             with self.subTest(status=status):

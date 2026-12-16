@@ -1,3 +1,5 @@
+from typing import ClassVar
+
 import factory
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
@@ -6,6 +8,9 @@ from django.test import TestCase
 from opaque_keys.edx.keys import CourseKey, UsageKey
 
 from tas_app.models import (
+    STATUS_APPROVED,
+    STATUS_PENDING,
+    CurieReview,
     InstructorFeedback,
     InstructorFeedbackVersion,
     Submission,
@@ -13,10 +18,7 @@ from tas_app.models import (
     Template,
     TemplateBlock,
     TemplateType,
-    STATUS_APPROVED,
-    STATUS_PENDING,
 )
-
 
 User = get_user_model()
 
@@ -48,8 +50,8 @@ class TemplateFactory(factory.django.DjangoModelFactory):
     description = "Template description"
     image_width = 1200
     image_height = 800
-    fields = [{"name": "answer", "active": True}, {"name": "hidden", "active": False}]
-    field_positions = {"answer": {"x": 20, "y": 30}}
+    fields: ClassVar = [{"name": "answer", "active": True}, {"name": "hidden", "active": False}]
+    field_positions: ClassVar = {"answer": {"x": 20, "y": 30}}
     is_public = False
     is_active = True
     created_by = factory.SubFactory(UserFactory)
@@ -60,11 +62,12 @@ class TemplateBlockFactory(factory.django.DjangoModelFactory):
         model = TemplateBlock
 
     template = factory.SubFactory(TemplateFactory)
-    usage_key = factory.LazyFunction(lambda: UsageKey.from_string("block-v1:edX+DemoX+2026_T1+type@problem+block@tas1"))
+    usage_key = factory.Sequence(
+        lambda n: UsageKey.from_string(f"block-v1:edX+DemoX+2026_T1+type@problem+block@tas{n}")
+    )
     course_key = factory.LazyFunction(lambda: CourseKey.from_string("course-v1:edX+DemoX+2026_T1"))
     display_name = "Template Based Assignment"
     instructions = "Read and submit"
-    rubrics = [{"title": "Quality", "max_score": 10}]
     sort_order = 0
     assigned_by = factory.SubFactory(UserFactory)
 
@@ -77,7 +80,7 @@ class SubmissionFactory(factory.django.DjangoModelFactory):
     template_block = factory.SubFactory(TemplateBlockFactory)
     course_key = factory.LazyAttribute(lambda o: o.template_block.course_key)
     usage_key = factory.LazyAttribute(lambda o: o.template_block.usage_key)
-    form_data = {"answer": "draft"}
+    form_data: ClassVar = {"answer": "draft"}
     status = Submission.STATUS_DRAFT
     version_number = 1
 
@@ -88,7 +91,7 @@ class SubmissionVersionFactory(factory.django.DjangoModelFactory):
 
     submission = factory.SubFactory(SubmissionFactory)
     version_number = 1
-    form_data = {"answer": "snapshot"}
+    form_data: ClassVar = {"answer": "snapshot"}
 
 
 class InstructorFeedbackFactory(factory.django.DjangoModelFactory):
@@ -97,9 +100,10 @@ class InstructorFeedbackFactory(factory.django.DjangoModelFactory):
 
     submission = factory.SubFactory(SubmissionFactory)
     instructor = factory.SubFactory(UserFactory)
-    rubrics = [{"title": "Quality", "score": 8}]
+    rubrics: ClassVar = [{"title": "Quality", "score": 8}]
     comment = "Solid work."
     status = STATUS_PENDING
+    submission_version_number = factory.LazyAttribute(lambda o: o.submission.version_number)
 
 
 class TemplateTypeModelTest(TestCase):
@@ -257,3 +261,68 @@ class InstructorFeedbackModelTest(TestCase):
         feedback.create_version_snapshot()
         snapshot = InstructorFeedbackVersion.objects.get(instructor_feedback=feedback)
         self.assertIsNone(snapshot.submission_version)
+
+    def test_create_version_snapshot_is_scoped_per_feedback_row(self):
+        """Verify snapshot numbers start at 1 for each feedback record, not globally."""
+        first = InstructorFeedbackFactory()
+        second = InstructorFeedbackFactory()
+        first.create_version_snapshot()
+        second.create_version_snapshot()
+        self.assertEqual(
+            InstructorFeedbackVersion.objects.get(instructor_feedback=first).version_number,
+            1,
+        )
+        self.assertEqual(
+            InstructorFeedbackVersion.objects.get(instructor_feedback=second).version_number,
+            1,
+        )
+
+    def test_create_version_snapshot_increments_per_feedback(self):
+        """Verify repeated snapshots on one row allocate 1, then 2."""
+        feedback = InstructorFeedbackFactory()
+        feedback.create_version_snapshot()
+        feedback.create_version_snapshot()
+        versions = list(
+            InstructorFeedbackVersion.objects.filter(instructor_feedback=feedback).order_by("version_number")
+        )
+        self.assertEqual([row.version_number for row in versions], [1, 2])
+
+    def test_instructor_feedback_source_defaults_to_human(self):
+        feedback = InstructorFeedbackFactory()
+        self.assertEqual(feedback.source, InstructorFeedback.SOURCE_HUMAN)
+
+    def test_template_block_curie_enabled_defaults_false(self):
+        block = TemplateBlockFactory()
+        self.assertFalse(block.curie_enabled)
+
+
+class CurieReviewModelTest(TestCase):
+    def test_unique_together_submission_and_version(self):
+        submission = SubmissionFactory(version_number=3)
+        CurieReview.objects.create(submission=submission, submission_version_number=3)
+        with self.assertRaises(IntegrityError):
+            CurieReview.objects.create(submission=submission, submission_version_number=3)
+
+    def test_same_submission_can_have_multiple_versions(self):
+        submission = SubmissionFactory(version_number=4)
+        CurieReview.objects.create(submission=submission, submission_version_number=3)
+        CurieReview.objects.create(submission=submission, submission_version_number=4)
+        self.assertEqual(submission.curie_reviews.count(), 2)
+
+    def test_trigger_id_is_unique(self):
+        first = CurieReview.objects.create(submission=SubmissionFactory(), submission_version_number=1)
+        with self.assertRaises(IntegrityError):
+            CurieReview.objects.create(
+                submission=SubmissionFactory(),
+                submission_version_number=1,
+                trigger_id=first.trigger_id,
+            )
+
+    def test_grade_publication_starts_unpublished(self):
+        submission = SubmissionFactory()
+        review = CurieReview.objects.create(
+            submission=submission,
+            submission_version_number=submission.version_number,
+        )
+
+        self.assertIsNone(review.grade_published_at)

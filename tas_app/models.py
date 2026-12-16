@@ -1,8 +1,21 @@
-from django.db import models
+import uuid
+from typing import ClassVar
+
 from django.contrib.auth.models import User
+from django.db import models, transaction
+from django.db.models import Max
 from model_utils.models import TimeStampedModel
 from opaque_keys.edx.django.models import CourseKeyField, UsageKeyField
 
+from tas_app.curie.constants import (
+    SOURCE_CURIE,
+    SOURCE_HUMAN,
+    STATUS_PENDING_EVALUATION,
+    STATUS_READY,
+    VERDICT_ACCEPTED,
+    VERDICT_REJECTED,
+)
+from tas_app.curie.constants import STATUS_FAILED as CURIE_STATUS_FAILED
 
 STATUS_PENDING = "pending"
 STATUS_APPROVED = "approved"
@@ -48,7 +61,7 @@ class TemplateType(TimeStampedModel):
     )
 
     class Meta:
-        ordering = ["name"]
+        ordering: ClassVar = ["name"]
         verbose_name = "Template Type"
         verbose_name_plural = "Template Types"
 
@@ -108,10 +121,10 @@ class Template(TimeStampedModel):
     )
 
     class Meta:
-        ordering = ["-created"]
+        ordering: ClassVar = ["-created"]
         verbose_name = "TAS Template"
         verbose_name_plural = "TAS Templates"
-        indexes = [
+        indexes: ClassVar = [
             models.Index(fields=["template_type", "is_public", "is_active"]),
         ]
 
@@ -156,7 +169,7 @@ class Rubric(TimeStampedModel):
     )
 
     class Meta:
-        ordering = ["name"]
+        ordering: ClassVar = ["name"]
         verbose_name = "Rubric"
         verbose_name_plural = "Rubrics"
 
@@ -203,6 +216,10 @@ class TemplateBlock(TimeStampedModel):
             "Shape: [{category_id, options: [{id, label}]}]."
         ),
     )
+    curie_enabled = models.BooleanField(
+        default=False,
+        help_text="When true and CURIE_ENABLED is on, this assignment is eligible for CURIE review.",
+    )
     sort_order = models.PositiveIntegerField(
         default=0, help_text="Defines the order in which templates are rendered within a unit."
     )
@@ -219,14 +236,14 @@ class TemplateBlock(TimeStampedModel):
     )
 
     class Meta:
-        ordering = ["sort_order"]
+        ordering: ClassVar = ["sort_order"]
         verbose_name = "TAS Template Block"
         verbose_name_plural = "TAS Template Blocks"
-        indexes = [
+        indexes: ClassVar = [
             models.Index(fields=["usage_key", "course_key"]),
             models.Index(fields=["template", "course_key"]),
         ]
-        unique_together = [("usage_key", "course_key")]
+        unique_together: ClassVar = [("usage_key", "course_key")]
 
     def __str__(self):
         """
@@ -249,7 +266,7 @@ class Submission(TimeStampedModel):
     STATUS_SUBMITTED = "submitted"
     STATUS_APPROVED = "approved"
     STATUS_REJECTED = "rejected"
-    STATUS_CHOICES = [
+    STATUS_CHOICES: ClassVar = [
         (STATUS_DRAFT, "Draft"),
         (STATUS_SUBMITTED, "Submitted"),
         (STATUS_APPROVED, "Approved"),
@@ -299,10 +316,10 @@ class Submission(TimeStampedModel):
     )
 
     class Meta:
-        ordering = ["-created"]
+        ordering: ClassVar = ["-created"]
         verbose_name = "TAS Submission"
         verbose_name_plural = "TAS Submissions"
-        unique_together = [("student", "course_key", "usage_key")]
+        unique_together: ClassVar = [("student", "course_key", "usage_key")]
 
     def __str__(self):
         """
@@ -360,10 +377,10 @@ class SubmissionVersion(TimeStampedModel):
     )
 
     class Meta:
-        ordering = ["-version_number"]
+        ordering: ClassVar = ["-version_number"]
         verbose_name = "TAS Submission Version"
         verbose_name_plural = "TAS Submission Versions"
-        unique_together = [("submission", "version_number")]
+        unique_together: ClassVar = [("submission", "version_number")]
 
     def __str__(self):
         """
@@ -407,6 +424,14 @@ class InstructorFeedback(TimeStampedModel):
         blank=True,
         help_text="Free-form instructor comments about the submission.",
     )
+    structured_feedback = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text=(
+            "CURIE-shaped field and criterion feedback authored by a human override. "
+            "Empty for legacy manual feedback and CURIE compatibility projections."
+        ),
+    )
 
     status = models.CharField(
         max_length=20,
@@ -415,11 +440,29 @@ class InstructorFeedback(TimeStampedModel):
         help_text="Current feedback status: pending, approved, or rejected.",
         db_index=True,
     )
+    SOURCE_HUMAN = SOURCE_HUMAN
+    SOURCE_CURIE = SOURCE_CURIE
+    SOURCE_CHOICES: ClassVar = [
+        (SOURCE_HUMAN, "Human"),
+        (SOURCE_CURIE, "CURIE"),
+    ]
+    source = models.CharField(
+        max_length=16,
+        choices=SOURCE_CHOICES,
+        default=SOURCE_HUMAN,
+        db_index=True,
+        help_text="Who currently owns this compatibility projection: a human grader or CURIE.",
+    )
+    submission_version_number = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text="Submission version to which this active feedback projection applies.",
+    )
 
     class Meta:
         verbose_name = "Instructor Feedback"
         verbose_name_plural = "Instructor Feedbacks"
-        ordering = ["-created"]  # Show most recently created feedback first
+        ordering: ClassVar = ["-created"]  # Show most recently created feedback first
 
     def __str__(self):
         """
@@ -432,23 +475,30 @@ class InstructorFeedback(TimeStampedModel):
     def create_version_snapshot(self):
         """
         Persist an immutable snapshot for the current rubrics/comment/status.
-        Auto-increments version_number each time it is called.
-        Links the snapshot to the submission version under review when present.
+
+        Version numbers are scoped to this feedback row and allocated under a
+        row lock so concurrent human and CURIE writers cannot collide.
         """
-        existing_version = InstructorFeedbackVersion.objects.all().count()
-        submission_version = SubmissionVersion.objects.filter(
-            submission=self.submission,
-            version_number=self.submission.version_number,
-        ).first()
-        InstructorFeedbackVersion.objects.create(
-            instructor_feedback=self,
-            version_number=existing_version + 1,
-            instructor=self.instructor,
-            rubrics=self.rubrics,
-            comment=self.comment,
-            status=self.status,
-            submission_version=submission_version,
-        )
+        with transaction.atomic():
+            locked = InstructorFeedback.objects.select_for_update().get(pk=self.pk)
+            current_max = InstructorFeedbackVersion.objects.filter(
+                instructor_feedback=locked
+            ).aggregate(max_version=Max("version_number"))["max_version"]
+            next_version = (current_max or 0) + 1
+            submission_version = SubmissionVersion.objects.filter(
+                submission=locked.submission,
+                version_number=locked.submission.version_number,
+            ).first()
+            InstructorFeedbackVersion.objects.create(
+                instructor_feedback=locked,
+                version_number=next_version,
+                instructor=locked.instructor,
+                rubrics=locked.rubrics,
+                comment=locked.comment,
+                structured_feedback=locked.structured_feedback,
+                status=locked.status,
+                submission_version=submission_version,
+            )
 
 
 class InstructorFeedbackVersion(TimeStampedModel):
@@ -492,6 +542,11 @@ class InstructorFeedbackVersion(TimeStampedModel):
         blank=True,
         help_text="Free-form instructor comments about the submission.",
     )
+    structured_feedback = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text="Immutable CURIE-shaped human feedback snapshot, when present.",
+    )
     status = models.CharField(
         max_length=20,
         choices=STATUS_CHOICES,
@@ -501,10 +556,10 @@ class InstructorFeedbackVersion(TimeStampedModel):
     )
 
     class Meta:
-        ordering = ["-version_number"]
+        ordering: ClassVar = ["-version_number"]
         verbose_name = "TAS Instructor Feedback Version"
         verbose_name_plural = "TAS Instructor Feedback Versions"
-        unique_together = [("instructor_feedback", "version_number")]
+        unique_together: ClassVar = [("instructor_feedback", "version_number")]
 
     def __str__(self):
         """
@@ -516,3 +571,96 @@ class InstructorFeedbackVersion(TimeStampedModel):
             else "N/A"
         )
         return f"{instructor} - v{self.version_number}"
+
+
+class CurieReview(TimeStampedModel):
+    """Authoritative CURIE output for one submitted attempt."""
+
+    STATUS_PENDING_EVALUATION = STATUS_PENDING_EVALUATION
+    STATUS_READY = STATUS_READY
+    STATUS_FAILED = CURIE_STATUS_FAILED
+    STATUS_CHOICES: ClassVar = [
+        (STATUS_PENDING_EVALUATION, "Pending evaluation"),
+        (STATUS_READY, "Ready"),
+        (CURIE_STATUS_FAILED, "Failed"),
+    ]
+    VERDICT_ACCEPTED = VERDICT_ACCEPTED
+    VERDICT_REJECTED = VERDICT_REJECTED
+    VERDICT_CHOICES: ClassVar = [
+        (VERDICT_ACCEPTED, "Accepted"),
+        (VERDICT_REJECTED, "Rejected"),
+    ]
+
+    submission = models.ForeignKey(
+        Submission,
+        on_delete=models.CASCADE,
+        related_name="curie_reviews",
+        help_text="Submission this review belongs to. Identity flows through this relation.",
+    )
+    submission_version_number = models.PositiveIntegerField(
+        help_text="Submission.version_number at submit time. Not a student-facing attempt ordinal.",
+    )
+    trigger_id = models.UUIDField(
+        default=uuid.uuid4,
+        unique=True,
+        editable=False,
+        help_text="Idempotency key sent on trigger and echoed on callback.",
+    )
+    status = models.CharField(
+        max_length=32,
+        choices=STATUS_CHOICES,
+        default=STATUS_PENDING_EVALUATION,
+        db_index=True,
+    )
+    verdict = models.CharField(
+        max_length=16,
+        choices=VERDICT_CHOICES,
+        null=True,
+        blank=True,
+        help_text="TAS-computed accept/reject. Null until a success callback is applied.",
+    )
+    gate_criterion_scores = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="Overall SWOT Coherence & Alignment scores: [{criterion, score, max_score}].",
+    )
+    field_feedback = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="Per-field CURIE comments and criterion scores for every successful review.",
+    )
+    overall_feedback = models.TextField(blank=True, default="")
+    error_detail = models.TextField(
+        blank=True,
+        default="",
+        help_text="Integration error detail. Set only when status is failed.",
+    )
+    requested_at = models.DateTimeField(auto_now_add=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+    grade_published_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When the accepted CURIE grade was successfully written to the LMS grade store.",
+    )
+    publication_held = models.BooleanField(
+        default=False,
+        help_text="Successful review is awaiting instructor publication and is private to staff.",
+    )
+    trigger_payload = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text="Canonical TAS→CURIE trigger body frozen at submit. Retries must reuse this object.",
+    )
+
+    class Meta:
+        verbose_name = "CURIE Review"
+        verbose_name_plural = "CURIE Reviews"
+        ordering: ClassVar = ["-requested_at"]
+        unique_together: ClassVar = [("submission", "submission_version_number")]
+        indexes: ClassVar = [
+            models.Index(fields=["submission", "status"], name="tas_app_cur_submiss_7e4f1a_idx"),
+            models.Index(fields=["status", "requested_at"], name="tas_app_cur_status_4c8b2d_idx"),
+        ]
+
+    def __str__(self):
+        return f"{self.submission_id} v{self.submission_version_number} ({self.status})"
