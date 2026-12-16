@@ -11,7 +11,10 @@ from tas_app.curie.callback import apply_callback
 from tas_app.curie.reads import history_curie_summaries, submission_curie_fields
 from tas_app.curie.settings import auto_publish
 from tas_app.models import CurieReview, InstructorFeedback, Submission
-from tas_app.serializers import StudentSubmissionResponseSerializer, SubmissionVersionSerializer
+from tas_app.serializers import (
+    StudentSubmissionResponseSerializer,
+    SubmissionVersionSerializer,
+)
 from tas_app.tests.test_curie_phase3 import _post_human_feedback
 from tas_app.tests.test_curie_slice import (
     SLICE_SETTINGS,
@@ -20,7 +23,6 @@ from tas_app.tests.test_curie_slice import (
     _swot_submission,
 )
 from tas_app.tests.test_models import UserFactory
-
 
 MANUAL_SETTINGS = {**SLICE_SETTINGS, "CURIE_AUTO_PUBLISH": False}
 
@@ -152,12 +154,11 @@ class CurieManualPublishTest(TestCase):
 
     def test_publish_accepted_review_creates_curie_projection_and_queues_grade(self):
         self._store_success()
-        with patch("tas_app.views._push_submission_grade") as push_grade:
-            with patch(
-                "tas_app.curie.projection.transaction.on_commit",
-                side_effect=lambda callback: callback(),
-            ):
-                response = self._publish()
+        with patch("tas_app.views._push_submission_grade") as push_grade, patch(
+            "tas_app.curie.projection.transaction.on_commit",
+            side_effect=lambda callback, **kwargs: callback(),
+        ):
+            response = self._publish()
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data["status"], "published")
@@ -173,12 +174,11 @@ class CurieManualPublishTest(TestCase):
         payload = _success_payload(self.review)
         payload["gate_criterion_scores"] = _scores((5, 5, 4))
         self._store_success(payload)
-        with patch("tas_app.views._push_submission_grade") as push_grade:
-            with patch(
-                "tas_app.curie.projection.transaction.on_commit",
-                side_effect=lambda callback: callback(),
-            ):
-                response = self._publish()
+        with patch("tas_app.views._push_submission_grade") as push_grade, patch(
+            "tas_app.curie.projection.transaction.on_commit",
+            side_effect=lambda callback, **kwargs: callback(),
+        ):
+            response = self._publish()
 
         self.assertEqual(response.status_code, 200)
         self.submission.refresh_from_db()
@@ -201,19 +201,17 @@ class CurieManualPublishTest(TestCase):
 
     def test_publish_replay_requeues_only_a_missing_accepted_grade(self):
         self._store_success()
-        with patch("tas_app.views._push_submission_grade"):
-            with patch(
-                "tas_app.curie.projection.transaction.on_commit",
-                side_effect=lambda callback: callback(),
-            ):
-                self._publish()
+        with patch("tas_app.views._push_submission_grade"), patch(
+            "tas_app.curie.projection.transaction.on_commit",
+            side_effect=lambda callback, **kwargs: callback(),
+        ):
+            self._publish()
 
-        with patch("tas_app.views._push_submission_grade") as push_grade:
-            with patch(
-                "tas_app.curie.api.transaction.on_commit",
-                side_effect=lambda callback: callback(),
-            ):
-                response = self._publish()
+        with patch("tas_app.views._push_submission_grade") as push_grade, patch(
+            "tas_app.curie.api.transaction.on_commit",
+            side_effect=lambda callback, **kwargs: callback(),
+        ):
+            response = self._publish()
         self.assertEqual(response.status_code, 200)
         push_grade.assert_called_once()
 

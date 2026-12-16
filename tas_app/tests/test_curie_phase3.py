@@ -16,12 +16,31 @@ from tas_app.curie.constants import (
     TIMEOUT_ERROR_DETAIL,
     TRIGGER_EXHAUSTED_ERROR_DETAIL,
 )
-from tas_app.curie.delivery import attempt_trigger_delivery, retry_countdown_seconds, run_deliver_curie_trigger
+from tas_app.curie.delivery import (
+    attempt_trigger_delivery,
+    retry_countdown_seconds,
+    run_deliver_curie_trigger,
+)
 from tas_app.curie.submit import CurieSubmitError, submit_student_submission
-from tas_app.curie.trigger import RetryableTriggerError, TerminalTriggerError, build_trigger_payload, send_trigger
+from tas_app.curie.trigger import (
+    RetryableTriggerError,
+    TerminalTriggerError,
+    build_trigger_payload,
+    send_trigger,
+)
 from tas_app.curie.validation import CallbackValidationError
-from tas_app.models import CurieReview, InstructorFeedback, STATUS_APPROVED, STATUS_PENDING, Submission
-from tas_app.tests.test_curie_slice import SLICE_SETTINGS, _success_payload, _swot_submission
+from tas_app.models import (
+    STATUS_APPROVED,
+    STATUS_PENDING,
+    CurieReview,
+    InstructorFeedback,
+    Submission,
+)
+from tas_app.tests.test_curie_slice import (
+    SLICE_SETTINGS,
+    _success_payload,
+    _swot_submission,
+)
 from tas_app.tests.test_models import InstructorFeedbackFactory, UserFactory
 from tas_app.views import CurieReviewCallbackAPIView, InstructorFeedbackAPIView
 
@@ -66,8 +85,25 @@ class CurieTriggerDeliveryTest(TestCase):
         payload = build_trigger_payload(review, submission)
         send_trigger(payload)
         mocked_post.assert_called_once()
-        self.assertEqual(mocked_post.call_args.args[0], "http://curie-stub.example/api/v1/assessment-reviews/")
+        self.assertEqual(mocked_post.call_args.args[0], "https://curie-stub.example/api/v1/assessment-reviews/")
         self.assertEqual(mocked_post.call_args.kwargs["json"]["trigger_id"], str(review.trigger_id))
+
+        self.assertFalse(mocked_post.call_args.kwargs["allow_redirects"])
+
+    @override_settings(DEBUG=False, CURIE_TRIGGER_URL="http://curie-stub.example/api/v1/assessment-reviews/")
+    @patch("tas_app.curie.trigger.requests.post")
+    def test_worker_rejects_insecure_trigger_url_before_sending(self, mocked_post):
+        with self.assertRaisesRegex(TerminalTriggerError, "HTTPS"):
+            send_trigger({})
+        mocked_post.assert_not_called()
+
+    @patch("tas_app.curie.trigger.requests.post")
+    def test_worker_rejects_redirects(self, mocked_post):
+        mocked_post.return_value.status_code = 307
+        with self.assertRaisesRegex(TerminalTriggerError, "HTTP 307"):
+            send_trigger({})
+        mocked_post.assert_called_once()
+        self.assertFalse(mocked_post.call_args.kwargs["allow_redirects"])
 
     @patch("tas_app.curie.delivery.send_trigger", side_effect=TerminalTriggerError("HTTP 400"))
     def test_terminal_4xx_fails_pending_review(self, _mocked):

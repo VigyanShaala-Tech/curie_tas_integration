@@ -82,9 +82,10 @@ def assert_create_status_allowed(block: Any, new_status: str) -> None:
 
 def assert_student_patch_allowed(submission: Submission, *, is_reopen: bool) -> None:
     """Block approved/rejected → draft except legacy human reopen, and cap-gate reopen."""
+    if not is_submission_curie_eligible(submission):
+        return
+
     if is_reopen:
-        if not is_submission_curie_eligible(submission):
-            return
         reviews = list(submission.curie_reviews.all())
         if is_at_attempt_cap(reviews):
             raise CuriePolicyError(

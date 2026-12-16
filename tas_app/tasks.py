@@ -1,14 +1,17 @@
 import logging
 
 from celery import shared_task
+from common.djangoapps.track.event_transaction_utils import (
+    create_new_event_transaction_id,
+    set_event_transaction_type,
+)
 from common.djangoapps.util.date_utils import to_timestamp
 from django.utils import timezone
-from opaque_keys.edx.keys import CourseKey, UsageKey
 from lms.djangoapps.courseware.models import StudentModule
-from lms.djangoapps.grades.tasks import recalculate_subsection_grade_v3
 from lms.djangoapps.grades.constants import ScoreDatabaseTableEnum
 from lms.djangoapps.grades.events import PROBLEM_SUBMITTED_EVENT_TYPE
-from common.djangoapps.track.event_transaction_utils import set_event_transaction_type, create_new_event_transaction_id
+from lms.djangoapps.grades.tasks import recalculate_subsection_grade_v3
+from opaque_keys.edx.keys import CourseKey, UsageKey
 
 log = logging.getLogger(__name__)
 
@@ -38,7 +41,7 @@ def push_grade_to_lms(
 
         # Persist the raw grade so the gradebook has a record even if the
         # student has never opened the XBlock page themselves.
-        student_module, created = StudentModule.objects.update_or_create(
+        student_module, _created = StudentModule.objects.update_or_create(
             module_state_key=usage_key,
             student_id=student_id,
             course_id=course_key,
@@ -53,17 +56,17 @@ def push_grade_to_lms(
         # Ask the grades subsystem to propagate the new raw score up through
         # subsection and course totals.
         recalculate_subsection_grade_v3.apply_async(
-            kwargs=dict(
-                user_id=student_id,
-                course_id=str(course_key),
-                usage_id=str(usage_key),
-                only_if_higher=False,
-                score_deleted=False,
-                score_db_table=ScoreDatabaseTableEnum.courseware_student_module,
-                expected_modified_time=to_timestamp(student_module.modified),
-                event_transaction_id=str(create_new_event_transaction_id()),
-                event_transaction_type=PROBLEM_SUBMITTED_EVENT_TYPE,
-            )
+            kwargs={
+                "user_id": student_id,
+                "course_id": str(course_key),
+                "usage_id": str(usage_key),
+                "only_if_higher": False,
+                "score_deleted": False,
+                "score_db_table": ScoreDatabaseTableEnum.courseware_student_module,
+                "expected_modified_time": to_timestamp(student_module.modified),
+                "event_transaction_id": str(create_new_event_transaction_id()),
+                "event_transaction_type": PROBLEM_SUBMITTED_EVENT_TYPE,
+            }
         )
 
         if curie_trigger_id:

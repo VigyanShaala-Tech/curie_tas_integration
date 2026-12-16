@@ -47,7 +47,7 @@ jobs:
       - name: 🚀 Deploying Open edX to UAT EC2 Instance
         run: |
           echo "Starting deployment to UAT EC2 instance: ${{ secrets.EC2_IP_ADDRESS }}"
-          ssh "${{ secrets.SSH_USERNAME }}@${{ secrets.EC2_IP_ADDRESS }}" "bash -se" << 'EOF'
+          ssh "${{ secrets.SSH_USERNAME }}@${{ secrets.EC2_IP_ADDRESS }}" "bash -se -- '$GITHUB_REPOSITORY'" << 'EOF'
             set -euo pipefail
 
             echo "🔹 Activating Python virtual environment for Tutor"
@@ -55,8 +55,13 @@ jobs:
             source ~/tutor-env/bin/activate
 
             echo "🔹 Installing the UAT TAS plugin in the Open edX image"
-            tutor config save --append \
-              OPENEDX_EXTRA_PIP_REQUIREMENTS=git+https://github.com/VigyanShaala-Tech/curie_tas_integration.git@uat
+            if [[ "${1}" != VigyanShaala-Tech/curie_tas_integration ]]; then
+              tutor config save \
+                --remove OPENEDX_EXTRA_PIP_REQUIREMENTS=git+https://github.com/VigyanShaala-Tech/curie_tas_integration.git@uat \
+                --append "OPENEDX_EXTRA_PIP_REQUIREMENTS=git+https://github.com/${1}.git@uat"
+            else
+              tutor config save --append "OPENEDX_EXTRA_PIP_REQUIREMENTS=git+https://github.com/${1}.git@uat"
+            fi
 
             echo "🔹 Building Open edX Docker images with custom platform repo"
             tutor images build openedx \

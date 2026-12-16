@@ -10,7 +10,6 @@ from rest_framework.test import APIRequestFactory, force_authenticate
 from tas_app.models import Submission, Template, TemplateBlock, TemplateType
 from tas_app.views import StudentSubmissionPreviewPdfAPIView
 
-
 User = get_user_model()
 
 

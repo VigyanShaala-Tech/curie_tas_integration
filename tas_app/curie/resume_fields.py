@@ -32,10 +32,10 @@ BULLET_SECTIONS = {"experience", "projects", "achievements"}
 
 
 def _rich_text_blocks(value):
-    html = re.sub(r"<!--[\s\S]*?-->|<(script|style)\b[^>]*>[\s\S]*?</\1>", "", value, flags=re.I)
-    blocks = re.split(r"</(?:li|p|div|h[1-6]|blockquote)>", html, flags=re.I)
+    html = re.sub(r"<!--[\s\S]*?-->|<(script|style)\b[^>]*>[\s\S]*?</\1>", "", value, flags=re.IGNORECASE)
+    blocks = re.split(r"</(?:li|p|div|h[1-6]|blockquote)>", html, flags=re.IGNORECASE)
     for block in blocks:
-        block = re.sub(r"<br\s*/?>", " ", block, flags=re.I)
+        block = re.sub(r"<br\s*/?>", " ", block, flags=re.IGNORECASE)
         text = " ".join(unescape(re.sub(r"<[^>]*>", "", block)).split())
         if text:
             yield text

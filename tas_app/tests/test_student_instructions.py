@@ -6,7 +6,6 @@ from pathlib import Path
 from django.template import Context, Engine
 from django.test import SimpleTestCase
 
-
 XBLOCK_STATIC = Path(__file__).resolve().parents[2] / "tas_xblock" / "static"
 TAS_CSS = XBLOCK_STATIC / "css" / "tas.css"
 TAS_HTML = XBLOCK_STATIC / "html" / "tas.html"

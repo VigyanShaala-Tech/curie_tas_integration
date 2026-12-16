@@ -20,6 +20,7 @@ src/tas/utils/fieldLayout.ts and FieldOverlay.tsx):
 """
 
 import io
+import math
 import logging
 from pathlib import Path
 
@@ -34,6 +35,7 @@ logger = logging.getLogger(__name__)
 
 # Inspected frontend values from fieldLayout.ts
 FIELD_TEXT_PADDING_PX = 2
+MIN_FIELD_FONT_SIZE = 1
 FIELD_TEXT_LINE_HEIGHT = 1.3
 FIELD_TEXT_COLOR_RGB = (0.067, 0.094, 0.153)  # #111827
 FIELD_FONT_NAME = "TASFieldFont"
@@ -188,6 +190,72 @@ def _wrap_paragraph(paragraph, font_name, font_size, max_width):
         lines.append("")
     return lines
 
+def text_fits_in_box(text, font_name, font_size, width, height):
+    """
+    True when every wrapped line is drawn by _draw_text_in_box.
+
+    Uses the same wrap and baseline walk as drawing. A line whose glyph
+    width still exceeds the box (unbreakable character) does not fit.
+    """
+    if not text:
+        return True
+    if width <= 0 or height <= 0 or font_size <= 0:
+        return False
+
+    lines = wrap_field_text(text, font_name, font_size, width)
+    line_height = font_size * FIELD_TEXT_LINE_HEIGHT
+    current_y = height - font_size
+    for line in lines:
+        if current_y < 0:
+            return False
+        if pdfmetrics.stringWidth(line, font_name, font_size) > width:
+            return False
+        current_y -= line_height
+    return True
+
+def resolve_fitting_font_size(text, font_name, base_font_size_px, content_width, content_height, scale):
+    """
+    Largest CSS-px size from 1 through base_font_size_px that fits.
+
+    Measurement is in PDF units via frontend_px_to_pdf, matching
+    _draw_text_in_box. The returned value is still CSS px. It is never
+    larger than base_font_size_px. Empty text keeps the base size.
+    """
+    base = float(base_font_size_px)
+    if not text:
+        return base
+    if not (base > MIN_FIELD_FONT_SIZE):
+        return base
+
+    def fits_px(size_px):
+        return text_fits_in_box(
+            text,
+            font_name,
+            frontend_px_to_pdf(size_px, scale),
+            content_width,
+            content_height,
+        )
+
+    if fits_px(base):
+        return base
+
+    floored = int(math.floor(base))
+    hi = floored - 1 if floored >= base else floored
+    if hi < MIN_FIELD_FONT_SIZE:
+        return float(MIN_FIELD_FONT_SIZE)
+
+    lo = MIN_FIELD_FONT_SIZE
+    best = MIN_FIELD_FONT_SIZE
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        if fits_px(mid):
+            best = mid
+            lo = mid + 1
+        else:
+            hi = mid - 1
+    return float(best)
+
+
 def _draw_text_in_box(c, text, x, y, width, height, font_size, font_name, page_y_range=None):
     """
     Draw wrapped text inside a box and clip overflow without painting the box.
@@ -273,10 +341,16 @@ def _draw_fields(c, template, form_data, width, height, page_y_range):
         y_bottom = height - y_top - h
         if page_y_range and (y_bottom >= page_y_range[1] or y_bottom + h <= page_y_range[0]):
             continue
+        content_width = max(0.0, w - padding * 2)
+        content_height = max(0.0, h - padding * 2)
+        # These coordinates are still in worksheet pixels. Each page scales
+        # its canvas afterwards, so measure against the whole field at scale 1.
+        font_size = resolve_fitting_font_size(
+            value, font_name, resolve_field_font_size(field, h), content_width, content_height, 1.0,
+        )
         _draw_text_in_box(
             c, value, x + padding, y_bottom + padding,
-            max(0.0, w - padding * 2), max(0.0, h - padding * 2),
-            resolve_field_font_size(field, h), font_name, page_y_range,
+            content_width, content_height, font_size, font_name, page_y_range,
         )
 
 

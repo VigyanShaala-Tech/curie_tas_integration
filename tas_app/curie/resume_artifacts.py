@@ -15,7 +15,13 @@ from rest_framework.response import Response
 
 from tas_app.curie.attachments import ResumePDFContentNegotiation, _resume_pdf_response
 from tas_app.curie.constants import ASSIGNMENT_TYPE_RESUME
-from tas_app.curie.resume_api import STATUS_SALT, ResumeBuilderAPIView, _can_edit_cv, _published_feedback, _read_token
+from tas_app.curie.resume_api import (
+    STATUS_SALT,
+    ResumeBuilderAPIView,
+    _can_edit_cv,
+    _published_feedback,
+    _read_token,
+)
 from tas_app.curie.resume_launch import learner_can_launch, resume_builder_destination
 from tas_app.models import CurieReview, SubmissionVersion
 

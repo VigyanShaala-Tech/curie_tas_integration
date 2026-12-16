@@ -23,10 +23,11 @@ from tas_app.pdf_generator import (
     get_field_font_name,
     image_to_pdf_scale,
     resolve_field_font_size,
-    wrap_field_text,
+    resolve_fitting_font_size,
+    text_fits_in_box,
     worksheet_page_boxes,
+    wrap_field_text,
 )
-
 
 User = get_user_model()
 
@@ -166,6 +167,58 @@ class PdfGeneratorLayoutTest(TestCase):
         self.assertNotEqual(resolve_field_font_size({}, 40), 22.0)
         scale = image_to_pdf_scale(1000, 1000)
         self.assertEqual(frontend_px_to_pdf(resolve_field_font_size({}, 20), scale), 12.0)
+
+    def test_fitting_font_keeps_base_for_short_text(self):
+        """Short text stays at the instructor base size."""
+        font_name = get_field_font_name()
+        field = {"fontSize": 14}
+        size = resolve_fitting_font_size("Hi", font_name, field["fontSize"], 400, 80, 1.0)
+        self.assertEqual(size, 14.0)
+        self.assertEqual(field["fontSize"], 14)
+
+    def test_fitting_font_shrinks_only_as_far_as_needed(self):
+        """Long text uses the largest size at or below the base that still fits."""
+        font_name = get_field_font_name()
+        text = "word " * 80
+        size = resolve_fitting_font_size(text, font_name, 14, 80, 30, 1.0)
+        self.assertLess(size, 14)
+        self.assertGreaterEqual(size, 1)
+        self.assertFalse(text_fits_in_box(text, font_name, size + 1, 80, 30))
+        self.assertTrue(
+            text_fits_in_box(text, font_name, size, 80, 30) or size == 1
+        )
+
+    def test_fitting_font_grows_again_when_text_is_shorter(self):
+        """A shorter string may use a larger size, still capped by the base."""
+        font_name = get_field_font_name()
+        long_text = "word " * 80
+        shrunk = resolve_fitting_font_size(long_text, font_name, 8, 80, 30, 1.0)
+        restored = resolve_fitting_font_size("Hi", font_name, 8, 80, 30, 1.0)
+        self.assertLess(shrunk, 8)
+        self.assertEqual(restored, 8.0)
+
+    def test_fitting_font_never_exceeds_base_of_4(self):
+        """A 4px base is the maximum even when the text is short."""
+        font_name = get_field_font_name()
+        self.assertEqual(resolve_fitting_font_size("Hi", font_name, 4, 400, 80, 1.0), 4.0)
+        long_text = "word " * 80
+        shrunk = resolve_fitting_font_size(long_text, font_name, 4, 40, 16, 1.0)
+        self.assertLess(shrunk, 4)
+        self.assertGreaterEqual(shrunk, 1)
+
+    def test_fitting_font_can_reach_1px(self):
+        """Overflow that cannot fit above 1px still selects 1px."""
+        font_name = get_field_font_name()
+        text = "M" * 500
+        size = resolve_fitting_font_size(text, font_name, 8, 20, 8, 1.0)
+        self.assertEqual(size, 1.0)
+        self.assertFalse(text_fits_in_box(text, font_name, 2, 20, 8))
+
+    def test_fitting_font_keeps_non_integer_base_when_it_fits(self):
+        """Fallback sizes such as height * 0.6 stay exact when the text fits."""
+        font_name = get_field_font_name()
+        size = resolve_fitting_font_size("Hi", font_name, 12.5, 400, 80, 1.0)
+        self.assertEqual(size, 12.5)
 
     def test_padding_scaled_consistently(self):
         """Verify 2 CSS px padding is converted with the same page/image scale."""

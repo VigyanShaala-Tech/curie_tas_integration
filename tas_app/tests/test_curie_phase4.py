@@ -13,14 +13,19 @@ from rest_framework.test import APIRequestFactory, force_authenticate
 
 from tas_app.curie.api import AdminCurieReviewAPIView, StudentCurieReviewAPIView
 from tas_app.curie.callback import apply_callback
-from tas_app.curie.constants import LEARNER_FAILURE_DETAIL, SOURCE_CURIE, SOURCE_HUMAN, TIMEOUT_ERROR_DETAIL
+from tas_app.curie.constants import (
+    LEARNER_FAILURE_DETAIL,
+    SOURCE_CURIE,
+    SOURCE_HUMAN,
+    TIMEOUT_ERROR_DETAIL,
+)
 from tas_app.curie.scoring import star_rating
 from tas_app.models import (
+    STATUS_APPROVED,
+    STATUS_REJECTED,
     CurieReview,
     InstructorFeedback,
     InstructorFeedbackVersion,
-    STATUS_APPROVED,
-    STATUS_REJECTED,
     Submission,
     SubmissionVersion,
     TemplateType,
@@ -52,16 +57,16 @@ def _swot_submission(**kwargs):
         template_type = TemplateTypeFactory(slug="swot", name="SWOT")
     template = TemplateFactory(template_type=template_type, fields=SWOT_FIELDS)
     block = TemplateBlockFactory(template=template, curie_enabled=True)
-    defaults = dict(
-        template_block=block,
-        form_data={
+    defaults = {
+        "template_block": block,
+        "form_data": {
             "goal": "Complete the NPTEL Python course by March 2027.",
             "strength": "I led my robotics team through a wiring failure.",
             "contribution": "I will share course notes with my peers.",
         },
-        status=Submission.STATUS_DRAFT,
-        version_number=1,
-    )
+        "status": Submission.STATUS_DRAFT,
+        "version_number": 1,
+    }
     defaults.update(kwargs)
     return SubmissionFactory(**defaults)
 
@@ -651,6 +656,30 @@ class CurieLegacyWriteGuardTest(TestCase):
             submission.refresh_from_db()
             self.assertNotEqual(submission.status, Submission.STATUS_DRAFT)
 
+    def test_non_curie_block_retains_prior_human_feedback_on_draft_save(self):
+        submission = _swot_submission(status=Submission.STATUS_REJECTED, version_number=2)
+        submission.template_block.curie_enabled = False
+        submission.template_block.save(update_fields=["curie_enabled"])
+        feedback = InstructorFeedbackFactory(
+            submission=submission,
+            source=SOURCE_HUMAN,
+            status=STATUS_REJECTED,
+            submission_version_number=2,
+            comment="Please revise your goals.",
+        )
+        response = _auth(
+            StudentSubmissionDetailAPIView.as_view(),
+            submission.student,
+            "patch",
+            f"/tas/api/v1/student-submission/{submission.pk}/",
+            pk=submission.pk,
+            data={"form_data": {"goal": "Revised goal"}},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["status"], Submission.STATUS_DRAFT)
+        self.assertEqual(response.data["feedback"]["comment"], feedback.comment)
+
     def test_reopen_is_blocked_for_curie_owned_feedback(self):
         submission = _swot_submission(status=Submission.STATUS_REJECTED, version_number=2)
         _ready_review(submission)
@@ -791,15 +820,19 @@ class CurieMysqlPhase4ConcurrencyTest(TransactionTestCase):
         submission = _swot_submission(status=Submission.STATUS_SUBMITTED, version_number=2)
         review = CurieReview.objects.create(submission=submission, submission_version_number=2)
         instructor = UserFactory(is_staff=True, is_superuser=True)
+        callback_body = _success_payload(review)
         human_body = {
-            "rubrics": [{"title": "Quality", "score": 4}],
-            "comment": "Human tries to grade while pending.",
             "status": STATUS_APPROVED,
+            "structured_feedback": {
+                "overall_feedback": "Human tries to grade while pending.",
+                "gate_criterion_scores": callback_body["gate_criterion_scores"],
+                "field_feedback": callback_body["field_feedback"],
+            },
         }
 
         def _callback(_):
             connection.close()
-            return apply_callback(review, _success_payload(review))
+            return apply_callback(review, callback_body)
 
         def _human(_):
             connection.close()

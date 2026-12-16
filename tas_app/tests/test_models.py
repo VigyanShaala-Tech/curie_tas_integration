@@ -1,3 +1,5 @@
+from typing import ClassVar
+
 import factory
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
@@ -6,6 +8,8 @@ from django.test import TestCase
 from opaque_keys.edx.keys import CourseKey, UsageKey
 
 from tas_app.models import (
+    STATUS_APPROVED,
+    STATUS_PENDING,
     CurieReview,
     InstructorFeedback,
     InstructorFeedbackVersion,
@@ -14,10 +18,7 @@ from tas_app.models import (
     Template,
     TemplateBlock,
     TemplateType,
-    STATUS_APPROVED,
-    STATUS_PENDING,
 )
-
 
 User = get_user_model()
 
@@ -49,8 +50,8 @@ class TemplateFactory(factory.django.DjangoModelFactory):
     description = "Template description"
     image_width = 1200
     image_height = 800
-    fields = [{"name": "answer", "active": True}, {"name": "hidden", "active": False}]
-    field_positions = {"answer": {"x": 20, "y": 30}}
+    fields: ClassVar = [{"name": "answer", "active": True}, {"name": "hidden", "active": False}]
+    field_positions: ClassVar = {"answer": {"x": 20, "y": 30}}
     is_public = False
     is_active = True
     created_by = factory.SubFactory(UserFactory)
@@ -79,7 +80,7 @@ class SubmissionFactory(factory.django.DjangoModelFactory):
     template_block = factory.SubFactory(TemplateBlockFactory)
     course_key = factory.LazyAttribute(lambda o: o.template_block.course_key)
     usage_key = factory.LazyAttribute(lambda o: o.template_block.usage_key)
-    form_data = {"answer": "draft"}
+    form_data: ClassVar = {"answer": "draft"}
     status = Submission.STATUS_DRAFT
     version_number = 1
 
@@ -90,7 +91,7 @@ class SubmissionVersionFactory(factory.django.DjangoModelFactory):
 
     submission = factory.SubFactory(SubmissionFactory)
     version_number = 1
-    form_data = {"answer": "snapshot"}
+    form_data: ClassVar = {"answer": "snapshot"}
 
 
 class InstructorFeedbackFactory(factory.django.DjangoModelFactory):
@@ -99,7 +100,7 @@ class InstructorFeedbackFactory(factory.django.DjangoModelFactory):
 
     submission = factory.SubFactory(SubmissionFactory)
     instructor = factory.SubFactory(UserFactory)
-    rubrics = [{"title": "Quality", "score": 8}]
+    rubrics: ClassVar = [{"title": "Quality", "score": 8}]
     comment = "Solid work."
     status = STATUS_PENDING
     submission_version_number = factory.LazyAttribute(lambda o: o.submission.version_number)

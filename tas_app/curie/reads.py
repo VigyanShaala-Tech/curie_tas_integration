@@ -18,7 +18,11 @@ from tas_app.curie.scoring import (
 )
 from tas_app.curie.settings import slow_review_seconds
 from tas_app.curie.timeout import is_slow_pending, persist_timeout_if_due
-from tas_app.curie.transitions import attempt_count, instructor_form_locked, is_at_attempt_cap
+from tas_app.curie.transitions import (
+    attempt_count,
+    instructor_form_locked,
+    is_at_attempt_cap,
+)
 from tas_app.models import CurieReview, Submission
 
 

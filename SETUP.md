@@ -70,13 +70,7 @@ curl -o /dev/null -w "%{http_code}" http://local.openedx.io/tas/api/v1/template-
 
 ### CURIE trigger endpoint
 
-The plugin defaults `CURIE_TRIGGER_URL` to:
-
-```text
-http://13.204.198.16:3001/api/v1/assessment-reviews/
-```
-
-A deployment-level Django setting can override this exact URL. Authentication and callback settings remain environment-specific and must not be committed.
+Set `CURIE_TRIGGER_URL` explicitly in the deployment settings. It is empty by default. Use HTTPS outside Django DEBUG mode. Authentication and callback settings are specific to each deployment.
 
 ## Making Code Changes
 

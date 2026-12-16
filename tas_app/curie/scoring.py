@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from decimal import Decimal, ROUND_HALF_UP
-from typing import Any, Mapping, Sequence
+from collections.abc import Mapping, Sequence
+from decimal import ROUND_HALF_UP, Decimal
+from typing import Any
 
 from tas_app.curie.constants import (
     CURIE_CRITERIA,
@@ -23,7 +24,7 @@ class ScoringError(ValueError):
 
 def round_half_up(value: float) -> int:
     """Conventional half-up rounding so 4.5 stars becomes 5, not banker's 4."""
-    return int(Decimal(str(value)).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+    return int(Decimal(str(value)).quantize(Decimal(1), rounding=ROUND_HALF_UP))
 
 
 def average_criterion_scores(scores: Sequence[Mapping[str, Any]]) -> float:

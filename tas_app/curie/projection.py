@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 from django.db import transaction
 from django.utils import timezone
@@ -11,7 +12,13 @@ from tas_app.curie.constants import SOURCE_CURIE, SOURCE_HUMAN, STATUS_READY
 from tas_app.curie.scoring import compute_verdict, instructor_rubric_entries
 from tas_app.curie.settings import component_pass_threshold
 from tas_app.curie.transitions import projected_submission_status
-from tas_app.models import STATUS_APPROVED, STATUS_REJECTED, InstructorFeedback, Submission
+from tas_app.models import (
+    STATUS_APPROVED,
+    STATUS_REJECTED,
+    InstructorFeedback,
+    Submission,
+)
+from tas_app.notifications import notify_assignment_reviewed
 from tas_app.utils.student_feedback import is_category_heading_line
 
 
@@ -100,7 +107,7 @@ def store_curie_success(review, payload: dict[str, Any], *, hold_for_instructor:
     return review
 
 
-def publish_curie_review(review, submission: Submission, *, after_commit=None):
+def publish_curie_review(review, submission: Submission, *, reviewer=None, after_commit=None):
     """Publish a stored ready review through the existing compatibility projection."""
     if review.status != STATUS_READY or not review.verdict:
         raise ValueError("Only a ready CURIE review can be published.")
@@ -112,15 +119,17 @@ def publish_curie_review(review, submission: Submission, *, after_commit=None):
     with transaction.atomic():
         review.publication_held = False
         review.save(update_fields=["publication_held", "modified"])
-        apply_feedback(
+        feedback = apply_feedback(
             submission,
             source=SOURCE_CURIE,
             instructor=None,
             rubrics=projection["rubrics"],
             comment=projection["comment"],
             status=projection["status"],
-            after_commit=after_commit,
         )
+        notify_assignment_reviewed(submission, feedback, reviewer)
+        if after_commit is not None:
+            transaction.on_commit(after_commit, robust=True)
     return review
 
 

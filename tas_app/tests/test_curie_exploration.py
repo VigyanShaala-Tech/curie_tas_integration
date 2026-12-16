@@ -19,7 +19,6 @@ from tas_app.tests.test_models import (
 )
 from tas_app.views import CurieReviewCallbackAPIView
 
-
 WORKSHEET_FIELDS = (
     "ce-name", "ce-progression-student", "ce-subject", "ce-common-answer", "ce-notes-answer",
     *(f"ce-career{career}-{field}" for career in (1, 2) for field in ("name", "impact")),

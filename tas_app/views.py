@@ -1,57 +1,53 @@
 import logging
+from typing import ClassVar
 
 from django.core.exceptions import ObjectDoesNotExist
-from django.utils import timezone
 from django.db import IntegrityError, transaction
 from django.db.models import OuterRef, Prefetch, Subquery
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import csrf_exempt
-from rest_framework.views import APIView
-from rest_framework.response import Response
-from lms.djangoapps.course_api.views import LazyPageNumberPagination
-from rest_framework.authentication import SessionAuthentication
 from edx_rest_framework_extensions.auth.jwt.authentication import JwtAuthentication
-from rest_framework.generics import ListCreateAPIView
-from rest_framework import status
-from rest_framework import permissions
+from lms.djangoapps.course_api.views import LazyPageNumberPagination
+from rest_framework import permissions, status
+from rest_framework.authentication import SessionAuthentication
 from rest_framework.exceptions import NotFound, ValidationError
+from rest_framework.generics import ListCreateAPIView
+from rest_framework.response import Response
+from rest_framework.views import APIView
 
+from .notifications import notify_assignment_reviewed, notify_assignment_submitted
 from .pdf_generator import generate_submission_pdf
 from .tasks import push_grade_to_lms
 
 logger = logging.getLogger(__name__)
 
 from .models import (
-    TemplateType,
-    Template,
-    TemplateBlock,
-    Rubric,
-    Submission,
+    STATUS_APPROVED,
+    STATUS_PENDING,
+    STATUS_REJECTED,
+    CurieReview,
     InstructorFeedback,
     InstructorFeedbackVersion,
-    CurieReview,
-    STATUS_PENDING,
-    STATUS_APPROVED,
-    STATUS_REJECTED,
+    Rubric,
+    Submission,
+    Template,
+    TemplateBlock,
+    TemplateType,
 )
 from .serializers import (
     BlockFeedbackOptionsSerializer,
     InstructorFeedbackUpsertSerializer,
     RubricSerializer,
-    TemplateTypeSerializer,
-    TemplateSerializer,
     StudentSubmissionCreateSerializer,
-    StudentSubmissionResponseSerializer,
     StudentSubmissionPatchSerializer,
+    StudentSubmissionResponseSerializer,
     StudentSubmissionSubmitSerializer,
     SubmissionVersionSerializer,
     TemplateBlockTemplateItemSerializer,
-)
-from .utils.cohort_form_metadata import (
-    bulk_cohort_form_metadata_by_user_ids,
-    distinct_cohort_form_values,
-    metadata_fields_for_user,
+    TemplateSerializer,
+    TemplateTypeSerializer,
 )
 from .utils.admin_submission_filters import (
     apply_submission_list_filters,
@@ -60,6 +56,12 @@ from .utils.admin_submission_filters import (
     build_base_submission_list_queryset,
     build_submission_status_counts,
 )
+from .utils.cohort_form_metadata import (
+    bulk_cohort_form_metadata_by_user_ids,
+    distinct_cohort_form_values,
+    metadata_fields_for_user,
+)
+from .utils.rubric_scoring import calculate_score as _calculate_score
 
 
 class CustomizedPageNumberPagination(LazyPageNumberPagination):
@@ -70,35 +72,6 @@ class CustomizedPageNumberPagination(LazyPageNumberPagination):
     page_size = 10
     page_size_query_param = "page_size"
     max_page_size = 24
-
-
-def _calculate_score(feedback_rubrics, rubric_criteria):
-    """
-    Re-calculate earned marks against the current rubric criteria.
-
-    For each feedback entry the selected_option name is looked up in the
-    current rubric to get the up-to-date mark.  Falls back to the stored
-    mark when the option no longer exists (e.g. rubric was edited after
-    grading).  Returns (earned, max_possible).
-    """
-    criteria_map = {}
-    max_possible = 0
-    for criterion in rubric_criteria or []:
-        options = criterion.get("options", [])
-        if options:
-            # Criteria use "criterion" as the name key (matches the feedback format)
-            crit_name = criterion.get("criterion") or criterion.get("name") or ""
-            if crit_name:
-                criteria_map[crit_name] = {opt.get("name", ""): opt.get("marks", 0) for opt in options}
-            max_possible += max((opt.get("marks", 0) for opt in options), default=0)
-
-    earned = 0
-    for entry in feedback_rubrics or []:
-        option_map = criteria_map.get(entry.get("criterion", ""), {})
-        selected = entry.get("selected_option", "")
-        earned += option_map[selected] if selected in option_map else entry.get("marks", 0)
-
-    return earned, max_possible
 
 
 def _feedback_options_by_category(feedback_options):
@@ -215,9 +188,9 @@ class TemplateTypesListView(ListCreateAPIView):
         TemplateType.objects.all().order_by("name").only("id", "name", "slug", "description", "icon", "is_active")
     )
     serializer_class = TemplateTypeSerializer
-    permission_classes = [permissions.IsAdminUser]
+    permission_classes: ClassVar = [permissions.IsAdminUser]
     pagination_class = CustomizedPageNumberPagination
-    authentication_classes = [JwtAuthentication, SessionAuthentication]
+    authentication_classes: ClassVar = [JwtAuthentication, SessionAuthentication]
 
     def get_queryset(self):
         """
@@ -251,8 +224,8 @@ class TemplateTypesDetailView(APIView):
         - Soft-deletes the TemplateType (sets is_active=False).
     """
 
-    permission_classes = [permissions.IsAdminUser]
-    authentication_classes = [JwtAuthentication, SessionAuthentication]
+    permission_classes: ClassVar = [permissions.IsAdminUser]
+    authentication_classes: ClassVar = [JwtAuthentication, SessionAuthentication]
 
     def get_object(self, pk):
         try:
@@ -320,9 +293,9 @@ class TemplatesListView(ListCreateAPIView):
         )
     )
     serializer_class = TemplateSerializer
-    permission_classes = [permissions.IsAdminUser]
+    permission_classes: ClassVar = [permissions.IsAdminUser]
     pagination_class = CustomizedPageNumberPagination
-    authentication_classes = [JwtAuthentication, SessionAuthentication]
+    authentication_classes: ClassVar = [JwtAuthentication, SessionAuthentication]
 
     def get_queryset(self):
         """
@@ -360,7 +333,7 @@ class TemplatesDetailView(APIView):
         - Soft-deletes the Template (sets is_active=False).
     """
 
-    authentication_classes = [JwtAuthentication, SessionAuthentication]
+    authentication_classes: ClassVar = [JwtAuthentication, SessionAuthentication]
 
     def get_permissions(self):
         # Students can GET a template; only admins can modify/delete
@@ -443,9 +416,9 @@ class RubricsListView(ListCreateAPIView):
 
     queryset = Rubric.objects.all().order_by("name").only("id", "name", "criteria", "is_active")
     serializer_class = RubricSerializer
-    permission_classes = [permissions.IsAdminUser]
+    permission_classes: ClassVar = [permissions.IsAdminUser]
     pagination_class = CustomizedPageNumberPagination
-    authentication_classes = [JwtAuthentication, SessionAuthentication]
+    authentication_classes: ClassVar = [JwtAuthentication, SessionAuthentication]
 
     def get_queryset(self):
         queryset = self.queryset
@@ -465,8 +438,8 @@ class RubricsDetailView(APIView):
     DELETE /tas/api/v1/rubrics/{pk}/  — soft-delete (sets is_active=False).
     """
 
-    permission_classes = [permissions.IsAdminUser]
-    authentication_classes = [JwtAuthentication, SessionAuthentication]
+    permission_classes: ClassVar = [permissions.IsAdminUser]
+    authentication_classes: ClassVar = [JwtAuthentication, SessionAuthentication]
 
     def get_object(self, pk):
         try:
@@ -514,8 +487,8 @@ class TemplateBlockDetailView(APIView):
         }
     """
 
-    permission_classes = [permissions.IsAuthenticated]
-    authentication_classes = [JwtAuthentication, SessionAuthentication]
+    permission_classes: ClassVar = [permissions.IsAuthenticated]
+    authentication_classes: ClassVar = [JwtAuthentication, SessionAuthentication]
 
     def get(self, request, usage_key):
         """
@@ -551,8 +524,8 @@ class BlockSubmissionFilterOptionsAPIView(APIView):
     Distinct cohort metadata values for admin submission list filter dropdowns.
     """
 
-    permission_classes = [permissions.IsAdminUser]
-    authentication_classes = [JwtAuthentication, SessionAuthentication]
+    permission_classes: ClassVar = [permissions.IsAdminUser]
+    authentication_classes: ClassVar = [JwtAuthentication, SessionAuthentication]
 
     def get(self, request, usage_key):
         """
@@ -574,8 +547,8 @@ class LearnerSubmissionsAPIView(APIView):
     - Returns paginated list of submission summaries for the specified usage_key.
     """
 
-    permission_classes = [permissions.IsAdminUser]
-    authentication_classes = [JwtAuthentication, SessionAuthentication]
+    permission_classes: ClassVar = [permissions.IsAdminUser]
+    authentication_classes: ClassVar = [JwtAuthentication, SessionAuthentication]
 
     def get(self, request, usage_key):
         """
@@ -664,8 +637,8 @@ class LearnerSubmissionDetailAPIView(APIView):
     """
 
     # Enforce admin-only permissions and JWT/session authentication
-    permission_classes = [permissions.IsAdminUser]
-    authentication_classes = [JwtAuthentication, SessionAuthentication]
+    permission_classes: ClassVar = [permissions.IsAdminUser]
+    authentication_classes: ClassVar = [JwtAuthentication, SessionAuthentication]
 
     def get(self, request, pk):
         """
@@ -787,11 +760,12 @@ class LearnerSubmissionDetailAPIView(APIView):
         # Build field_id → label map from the linked template so the frontend
         # can display human-readable labels instead of raw field IDs.
         template_fields = dict(RESUME_FIELDS) if is_resume else {}
-        try:
-            for field in submission.template_block.template.fields:
+        block = getattr(submission, "template_block", None)
+        template = getattr(block, "template", None)
+        fields = getattr(template, "fields", None) or []
+        for field in fields:
+            if isinstance(field, dict) and "id" in field:
                 template_fields[field["id"]] = field.get("label", field["id"])
-        except Exception:
-            pass
 
         # Prepare response payload
         data = {
@@ -830,8 +804,8 @@ class RubricsAPIView(APIView):
     """
 
     # Restrict access to admin users only.
-    permission_classes = [permissions.IsAdminUser]
-    authentication_classes = [JwtAuthentication, SessionAuthentication]
+    permission_classes: ClassVar = [permissions.IsAdminUser]
+    authentication_classes: ClassVar = [JwtAuthentication, SessionAuthentication]
 
     def get(self, request, usage_key):
         """
@@ -863,8 +837,8 @@ class BlockFeedbackOptionsAPIView(APIView):
     Endpoint: /api/v1/block/<usage_key>/feedback-options/
   """
 
-    permission_classes = [permissions.IsAdminUser]
-    authentication_classes = [JwtAuthentication, SessionAuthentication]
+    permission_classes: ClassVar = [permissions.IsAdminUser]
+    authentication_classes: ClassVar = [JwtAuthentication, SessionAuthentication]
 
     def get(self, request, usage_key):
         try:
@@ -927,8 +901,8 @@ class InstructorFeedbackAPIView(APIView):
     """
 
     # Ensure only admin users can access this view
-    permission_classes = [permissions.IsAdminUser]
-    authentication_classes = [JwtAuthentication, SessionAuthentication]
+    permission_classes: ClassVar = [permissions.IsAdminUser]
+    authentication_classes: ClassVar = [JwtAuthentication, SessionAuthentication]
 
     def post(self, request, pk):
         """
@@ -1048,7 +1022,11 @@ class InstructorFeedbackAPIView(APIView):
                     submission.status = submission_status
                     submission.save()
                     if submission_status == STATUS_APPROVED:
-                        _push_submission_grade(submission, feedback.rubrics)
+                        transaction.on_commit(
+                            lambda: _push_submission_grade(submission, feedback.rubrics),
+                            robust=True,
+                        )
+                    notify_assignment_reviewed(submission, feedback, request.user)
         except Submission.DoesNotExist:
             return Response({"detail": "Submission not found."}, status=status.HTTP_404_NOT_FOUND)
         except ValidationError as exc:
@@ -1082,8 +1060,8 @@ class WithdrawFeedbackAPIView(APIView):
     Rubrics, comments, and other feedback content are left unchanged for prefill.
     """
 
-    permission_classes = [permissions.IsAdminUser]
-    authentication_classes = [JwtAuthentication, SessionAuthentication]
+    permission_classes: ClassVar = [permissions.IsAdminUser]
+    authentication_classes: ClassVar = [JwtAuthentication, SessionAuthentication]
 
     def post(self, request, pk):
         user_id = getattr(request.user, "id", None)
@@ -1117,7 +1095,10 @@ class WithdrawFeedbackAPIView(APIView):
             )
             return Response({"detail": "Feedback not found."}, status=status.HTTP_404_NOT_FOUND)
 
-        from tas_app.curie.policy import CuriePolicyError, assert_curie_feedback_withdrawable
+        from tas_app.curie.policy import (
+            CuriePolicyError,
+            assert_curie_feedback_withdrawable,
+        )
 
         try:
             assert_curie_feedback_withdrawable(submission)
@@ -1173,7 +1154,7 @@ class WithdrawFeedbackAPIView(APIView):
         if was_approved:
             try:
                 _clear_submission_grade(submission)
-            except Exception:  # noqa: BLE001
+            except Exception:
                 # Reopen must succeed even if grade clear enqueue fails.
                 logger.exception(
                     "Failed to enqueue LMS grade clear after withdrawing feedback for submission %s",
@@ -1211,8 +1192,8 @@ class StudentSubmissionCreateAPIView(APIView):
     - ``pdf`` (optional): uploaded file when using multipart/form-data
     """
 
-    permission_classes = [permissions.IsAuthenticated]
-    authentication_classes = [JwtAuthentication, SessionAuthentication]
+    permission_classes: ClassVar = [permissions.IsAuthenticated]
+    authentication_classes: ClassVar = [JwtAuthentication, SessionAuthentication]
 
     def post(self, request):
         serializer = StudentSubmissionCreateSerializer(data=request.data)
@@ -1302,6 +1283,8 @@ class StudentSubmissionCreateAPIView(APIView):
                     )
 
                 submission.create_version_snapshot()
+                if new_status == Submission.STATUS_SUBMITTED:
+                    notify_assignment_submitted(submission, request_user)
                 return submission, created
         except IntegrityError:
             # Retry once in case of race on unique constraint.
@@ -1329,6 +1312,8 @@ class StudentSubmissionCreateAPIView(APIView):
                     submission.submitted_at = now
                 submission.save()
                 submission.create_version_snapshot()
+                if new_status == Submission.STATUS_SUBMITTED:
+                    notify_assignment_submitted(submission, request_user)
                 return submission, False
 
 
@@ -1340,8 +1325,8 @@ class StudentSubmissionDetailAPIView(APIView):
     Only the owning student can access their own submission.
     """
 
-    permission_classes = [permissions.IsAuthenticated]
-    authentication_classes = [JwtAuthentication, SessionAuthentication]
+    permission_classes: ClassVar = [permissions.IsAuthenticated]
+    authentication_classes: ClassVar = [JwtAuthentication, SessionAuthentication]
 
     def get_object(self, request, pk):
         """
@@ -1453,8 +1438,8 @@ class StudentSubmissionSubmitAPIView(APIView):
     the block is ineligible, the legacy submit path is preserved.
     """
 
-    permission_classes = [permissions.IsAuthenticated]
-    authentication_classes = [JwtAuthentication, SessionAuthentication]
+    permission_classes: ClassVar = [permissions.IsAuthenticated]
+    authentication_classes: ClassVar = [JwtAuthentication, SessionAuthentication]
 
     def post(self, request, pk):
         """
@@ -1487,8 +1472,8 @@ class StudentSubmissionVersionsAPIView(APIView):
     - GET: Returns PDF-backed version snapshots with linked feedback, newest first.
     """
 
-    permission_classes = [permissions.IsAuthenticated]
-    authentication_classes = [JwtAuthentication, SessionAuthentication]
+    permission_classes: ClassVar = [permissions.IsAuthenticated]
+    authentication_classes: ClassVar = [JwtAuthentication, SessionAuthentication]
 
     def get(self, request, pk):
         """
@@ -1502,7 +1487,10 @@ class StudentSubmissionVersionsAPIView(APIView):
         except Submission.DoesNotExist:
             raise NotFound("Submission not found.")
 
-        from tas_app.curie.reads import attempt_numbers_for_versions, history_curie_summaries
+        from tas_app.curie.reads import (
+            attempt_numbers_for_versions,
+            history_curie_summaries,
+        )
 
         versions = list(
             submission.tas_submission_versions.exclude(pdf="")
@@ -1542,8 +1530,8 @@ class StudentSubmissionPdfAPIView(APIView):
     - GET: Returns absolute PDF URL if available, else reports generation in progress.
     """
 
-    permission_classes = [permissions.IsAuthenticated]
-    authentication_classes = [JwtAuthentication, SessionAuthentication]
+    permission_classes: ClassVar = [permissions.IsAuthenticated]
+    authentication_classes: ClassVar = [JwtAuthentication, SessionAuthentication]
 
     def get(self, request, pk):
         """
@@ -1577,8 +1565,8 @@ class StudentSubmissionPreviewPdfAPIView(APIView):
     Build a downloadable preview PDF. Does not submit.
     """
 
-    permission_classes = [permissions.IsAuthenticated]
-    authentication_classes = [JwtAuthentication, SessionAuthentication]
+    permission_classes: ClassVar = [permissions.IsAuthenticated]
+    authentication_classes: ClassVar = [JwtAuthentication, SessionAuthentication]
 
     def post(self, request, pk):
         try:
@@ -1618,8 +1606,8 @@ class CurieReviewCallbackAPIView(APIView):
     CSRF is exempt because the caller is the CURIE service, not a browser session.
     """
 
-    authentication_classes = []
-    permission_classes = [permissions.AllowAny]
+    authentication_classes: ClassVar = []
+    permission_classes: ClassVar = [permissions.AllowAny]
 
     def post(self, request, trigger_id):
         from tas_app.curie.callback import (

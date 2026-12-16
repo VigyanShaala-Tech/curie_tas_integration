@@ -5,6 +5,7 @@ from unittest.mock import patch
 from django.test import TestCase, override_settings
 from rest_framework.test import APIRequestFactory, force_authenticate
 
+from tas_app.curie.api import AdminCurieReviewAPIView
 from tas_app.curie.callback import apply_callback
 from tas_app.curie.trigger import (
     SWOT_COMBINED_REFLECTION_LABEL,
@@ -13,9 +14,14 @@ from tas_app.curie.trigger import (
     maybe_start_curie_review,
 )
 from tas_app.models import CurieReview, InstructorFeedback, Submission
-from tas_app.tests.test_models import SubmissionFactory, TemplateBlockFactory, TemplateFactory, TemplateTypeFactory
+from tas_app.tests.test_models import (
+    SubmissionFactory,
+    TemplateBlockFactory,
+    TemplateFactory,
+    TemplateTypeFactory,
+    UserFactory,
+)
 from tas_app.views import CurieReviewCallbackAPIView, StudentSubmissionSubmitAPIView
-
 
 SWOT_FIELDS = [
     {"id": "goal", "label": "Goal Definition - Short-Term STEM Goal", "active": True},
@@ -90,35 +96,35 @@ def _success_payload(review):
     }
 
 
-SLICE_SETTINGS = dict(
-    CURIE_ENABLED=True,
-    CURIE_AUTO_PUBLISH=True,
-    CURIE_TRIGGER_URL="http://curie-stub.example/api/v1/assessment-reviews/",
-    CURIE_CALLBACK_BASE_URL="http://lms.example",
-    CURIE_AUTH_HEADER_NAME="X-Curie-Shared-Secret",
-    CURIE_SHARED_SECRET="test-shared-secret",
-    CURIE_CONNECT_TIMEOUT_SECONDS=3,
-    CURIE_REQUEST_TIMEOUT_SECONDS=10,
-    CURIE_REVIEW_TIMEOUT_SECONDS=300,
-    CURIE_REVIEW_MAX_WAIT_SECONDS=1800,
-    CURIE_COMPONENT_PASS_THRESHOLD=6.0,
-)
+SLICE_SETTINGS = {
+    "CURIE_ENABLED": True,
+    "CURIE_AUTO_PUBLISH": True,
+    "CURIE_TRIGGER_URL": "https://curie-stub.example/api/v1/assessment-reviews/",
+    "CURIE_CALLBACK_BASE_URL": "http://lms.example",
+    "CURIE_AUTH_HEADER_NAME": "X-Curie-Shared-Secret",
+    "CURIE_SHARED_SECRET": "test-shared-secret",
+    "CURIE_CONNECT_TIMEOUT_SECONDS": 3,
+    "CURIE_REQUEST_TIMEOUT_SECONDS": 10,
+    "CURIE_REVIEW_TIMEOUT_SECONDS": 300,
+    "CURIE_REVIEW_MAX_WAIT_SECONDS": 1800,
+    "CURIE_COMPONENT_PASS_THRESHOLD": 6.0,
+}
 
 
 def _swot_submission(**kwargs):
     template_type = TemplateTypeFactory(slug="swot", name="SWOT")
     template = TemplateFactory(template_type=template_type, fields=SWOT_FIELDS)
     block = TemplateBlockFactory(template=template, curie_enabled=True)
-    defaults = dict(
-        template_block=block,
-        form_data={
+    defaults = {
+        "template_block": block,
+        "form_data": {
             "goal": "Complete the NPTEL Python course by March 2027.",
             "strength": "I led my robotics team through a wiring failure.",
             "contribution": "I will share course notes with my peers.",
         },
-        status=Submission.STATUS_DRAFT,
-        version_number=1,
-    )
+        "status": Submission.STATUS_DRAFT,
+        "version_number": 1,
+    }
     defaults.update(kwargs)
     return SubmissionFactory(**defaults)
 
@@ -323,6 +329,39 @@ class CurieCallbackViewTest(TestCase):
         self.assertEqual(submission.feedback.source, InstructorFeedback.SOURCE_CURIE)
         self.assertEqual(submission.feedback.status, "rejected")
 
+    @patch("tas_app.notifications.assignment_reviewed.send_robust", return_value=[])
+    def test_auto_publication_fires_one_review_notification_on_commit(self, notify):
+        submission = _swot_submission(status=Submission.STATUS_SUBMITTED, version_number=2)
+        review = CurieReview.objects.create(submission=submission, submission_version_number=2)
+        with self.captureOnCommitCallbacks(execute=True):
+            self.assertEqual(self._post(review.trigger_id, _success_payload(review)).data["status"], "applied")
+            notify.assert_not_called()
+        notify.assert_called_once()
+        self.assertIsNone(notify.call_args.kwargs["reviewer"])
+
+        with self.captureOnCommitCallbacks(execute=True):
+            self.assertEqual(self._post(review.trigger_id, _success_payload(review)).data["status"], "replayed")
+        notify.assert_called_once()
+
+    @override_settings(CURIE_AUTO_PUBLISH=False)
+    @patch("tas_app.notifications.assignment_reviewed.send_robust", return_value=[])
+    def test_only_first_explicit_publication_notifies_with_the_reviewer(self, notify):
+        submission = _swot_submission(status=Submission.STATUS_SUBMITTED, version_number=2)
+        review = CurieReview.objects.create(submission=submission, submission_version_number=2)
+        with self.captureOnCommitCallbacks(execute=True):
+            self.assertEqual(self._post(review.trigger_id, _success_payload(review)).data["status"], "held")
+        notify.assert_not_called()
+
+        instructor = UserFactory(is_staff=True)
+        for _ in range(2):
+            request = APIRequestFactory().post("/publish/")
+            force_authenticate(request, user=instructor)
+            with self.captureOnCommitCallbacks(execute=True):
+                response = AdminCurieReviewAPIView.as_view()(request, pk=submission.pk)
+            self.assertEqual(response.data["status"], "published")
+        notify.assert_called_once()
+        self.assertEqual(notify.call_args.kwargs["reviewer"], instructor)
+
     def test_duplicate_success_callback_is_replayed(self):
         submission = _swot_submission(status=Submission.STATUS_SUBMITTED, version_number=2)
         review = CurieReview.objects.create(submission=submission, submission_version_number=2)
@@ -335,7 +374,8 @@ class CurieCallbackViewTest(TestCase):
 @override_settings(**SLICE_SETTINGS)
 class CurieSubmitHookTest(TestCase):
     @patch("tas_app.curie.celery_tasks.deliver_curie_trigger.delay")
-    def test_submit_endpoint_starts_curie_review(self, mocked_delay):
+    @patch("tas_app.notifications.assignment_submitted.send_robust", return_value=[])
+    def test_submit_endpoint_starts_curie_review(self, notify, mocked_delay):
         submission = _swot_submission(status=Submission.STATUS_DRAFT, version_number=1)
         factory = APIRequestFactory()
         request = factory.post(
@@ -344,9 +384,27 @@ class CurieSubmitHookTest(TestCase):
             format="json",
         )
         force_authenticate(request, user=submission.student)
-        with patch("tas_app.curie.submit.generate_submission_pdf"):
-            with self.captureOnCommitCallbacks(execute=True):
-                response = StudentSubmissionSubmitAPIView.as_view()(request, pk=submission.pk)
+        with (
+            patch("tas_app.curie.submit.generate_submission_pdf"),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            response = StudentSubmissionSubmitAPIView.as_view()(request, pk=submission.pk)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(CurieReview.objects.filter(submission=submission).count(), 1)
         mocked_delay.assert_called_once()
+        notify.assert_called_once()
+        self.assertEqual(notify.call_args.kwargs["user"], submission.student)
+
+    def test_misconfigured_curie_keeps_the_draft_and_returns_503(self):
+        submission = _swot_submission(status=Submission.STATUS_DRAFT, version_number=1)
+        for overrides in ({"CURIE_TRIGGER_URL": ""}, {"CURIE_CONNECT_TIMEOUT_SECONDS": "invalid"}):
+            with self.subTest(settings=overrides), override_settings(**overrides):
+                request = APIRequestFactory().post("/submit/", {"form_data": submission.form_data}, format="json")
+                force_authenticate(request, user=submission.student)
+                response = StudentSubmissionSubmitAPIView.as_view()(request, pk=submission.pk)
+
+                self.assertEqual(response.status_code, 503)
+                submission.refresh_from_db()
+                self.assertEqual(submission.status, Submission.STATUS_DRAFT)
+                self.assertEqual(submission.version_number, 1)
+                self.assertFalse(submission.curie_reviews.exists())

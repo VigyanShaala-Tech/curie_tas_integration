@@ -34,21 +34,21 @@ def _inc(name: str, value: int = 1) -> None:
     try:
         for _ in range(max(value, 1)):
             increment(name)
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("CURIE metric increment failed name=%s", name, exc_info=True)
 
 
 def _accumulate(name: str, value: float) -> None:
     try:
         accumulate(name, value)
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("CURIE metric accumulate failed name=%s", name, exc_info=True)
 
 
 def _attribute(name: str, value) -> None:
     try:
         set_custom_attribute(name, value)
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("CURIE metric attribute failed name=%s", name, exc_info=True)
 
 

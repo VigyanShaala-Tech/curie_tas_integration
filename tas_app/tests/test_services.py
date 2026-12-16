@@ -1,13 +1,14 @@
+from typing import ClassVar
+from unittest.mock import MagicMock, patch
+
 import factory
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from opaque_keys.edx.keys import CourseKey, UsageKey
-from unittest.mock import MagicMock, patch
 
 from tas_app.models import Submission, Template, TemplateBlock, TemplateType
 from tas_app.permissions import IsSuperAdmin
 from tas_app.signals.handlers import delete_tas_data_on_unit_delete
-
 
 User = get_user_model()
 
@@ -41,8 +42,8 @@ class TemplateFactory(factory.django.DjangoModelFactory):
     name = factory.Sequence(lambda n: f"Service Template {n}")
     image_width = 100
     image_height = 100
-    fields = []
-    field_positions = {}
+    fields: ClassVar = []
+    field_positions: ClassVar = {}
     created_by = factory.SubFactory(UserFactory)
 
 
@@ -64,7 +65,7 @@ class SubmissionFactory(factory.django.DjangoModelFactory):
     template_block = factory.SubFactory(TemplateBlockFactory)
     course_key = factory.LazyAttribute(lambda o: o.template_block.course_key)
     usage_key = factory.LazyAttribute(lambda o: o.template_block.usage_key)
-    form_data = {"answer": "service"}
+    form_data: ClassVar = {"answer": "service"}
 
 
 class IsSuperAdminPermissionTest(TestCase):

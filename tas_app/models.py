@@ -1,21 +1,21 @@
 import uuid
+from typing import ClassVar
 
+from django.contrib.auth.models import User
 from django.db import models, transaction
 from django.db.models import Max
-from django.contrib.auth.models import User
 from model_utils.models import TimeStampedModel
 from opaque_keys.edx.django.models import CourseKeyField, UsageKeyField
 
 from tas_app.curie.constants import (
     SOURCE_CURIE,
     SOURCE_HUMAN,
-    STATUS_FAILED as CURIE_STATUS_FAILED,
     STATUS_PENDING_EVALUATION,
     STATUS_READY,
     VERDICT_ACCEPTED,
     VERDICT_REJECTED,
 )
-
+from tas_app.curie.constants import STATUS_FAILED as CURIE_STATUS_FAILED
 
 STATUS_PENDING = "pending"
 STATUS_APPROVED = "approved"
@@ -61,7 +61,7 @@ class TemplateType(TimeStampedModel):
     )
 
     class Meta:
-        ordering = ["name"]
+        ordering: ClassVar = ["name"]
         verbose_name = "Template Type"
         verbose_name_plural = "Template Types"
 
@@ -121,10 +121,10 @@ class Template(TimeStampedModel):
     )
 
     class Meta:
-        ordering = ["-created"]
+        ordering: ClassVar = ["-created"]
         verbose_name = "TAS Template"
         verbose_name_plural = "TAS Templates"
-        indexes = [
+        indexes: ClassVar = [
             models.Index(fields=["template_type", "is_public", "is_active"]),
         ]
 
@@ -169,7 +169,7 @@ class Rubric(TimeStampedModel):
     )
 
     class Meta:
-        ordering = ["name"]
+        ordering: ClassVar = ["name"]
         verbose_name = "Rubric"
         verbose_name_plural = "Rubrics"
 
@@ -236,14 +236,14 @@ class TemplateBlock(TimeStampedModel):
     )
 
     class Meta:
-        ordering = ["sort_order"]
+        ordering: ClassVar = ["sort_order"]
         verbose_name = "TAS Template Block"
         verbose_name_plural = "TAS Template Blocks"
-        indexes = [
+        indexes: ClassVar = [
             models.Index(fields=["usage_key", "course_key"]),
             models.Index(fields=["template", "course_key"]),
         ]
-        unique_together = [("usage_key", "course_key")]
+        unique_together: ClassVar = [("usage_key", "course_key")]
 
     def __str__(self):
         """
@@ -266,7 +266,7 @@ class Submission(TimeStampedModel):
     STATUS_SUBMITTED = "submitted"
     STATUS_APPROVED = "approved"
     STATUS_REJECTED = "rejected"
-    STATUS_CHOICES = [
+    STATUS_CHOICES: ClassVar = [
         (STATUS_DRAFT, "Draft"),
         (STATUS_SUBMITTED, "Submitted"),
         (STATUS_APPROVED, "Approved"),
@@ -316,10 +316,10 @@ class Submission(TimeStampedModel):
     )
 
     class Meta:
-        ordering = ["-created"]
+        ordering: ClassVar = ["-created"]
         verbose_name = "TAS Submission"
         verbose_name_plural = "TAS Submissions"
-        unique_together = [("student", "course_key", "usage_key")]
+        unique_together: ClassVar = [("student", "course_key", "usage_key")]
 
     def __str__(self):
         """
@@ -377,10 +377,10 @@ class SubmissionVersion(TimeStampedModel):
     )
 
     class Meta:
-        ordering = ["-version_number"]
+        ordering: ClassVar = ["-version_number"]
         verbose_name = "TAS Submission Version"
         verbose_name_plural = "TAS Submission Versions"
-        unique_together = [("submission", "version_number")]
+        unique_together: ClassVar = [("submission", "version_number")]
 
     def __str__(self):
         """
@@ -442,7 +442,7 @@ class InstructorFeedback(TimeStampedModel):
     )
     SOURCE_HUMAN = SOURCE_HUMAN
     SOURCE_CURIE = SOURCE_CURIE
-    SOURCE_CHOICES = [
+    SOURCE_CHOICES: ClassVar = [
         (SOURCE_HUMAN, "Human"),
         (SOURCE_CURIE, "CURIE"),
     ]
@@ -462,7 +462,7 @@ class InstructorFeedback(TimeStampedModel):
     class Meta:
         verbose_name = "Instructor Feedback"
         verbose_name_plural = "Instructor Feedbacks"
-        ordering = ["-created"]  # Show most recently created feedback first
+        ordering: ClassVar = ["-created"]  # Show most recently created feedback first
 
     def __str__(self):
         """
@@ -556,10 +556,10 @@ class InstructorFeedbackVersion(TimeStampedModel):
     )
 
     class Meta:
-        ordering = ["-version_number"]
+        ordering: ClassVar = ["-version_number"]
         verbose_name = "TAS Instructor Feedback Version"
         verbose_name_plural = "TAS Instructor Feedback Versions"
-        unique_together = [("instructor_feedback", "version_number")]
+        unique_together: ClassVar = [("instructor_feedback", "version_number")]
 
     def __str__(self):
         """
@@ -579,14 +579,14 @@ class CurieReview(TimeStampedModel):
     STATUS_PENDING_EVALUATION = STATUS_PENDING_EVALUATION
     STATUS_READY = STATUS_READY
     STATUS_FAILED = CURIE_STATUS_FAILED
-    STATUS_CHOICES = [
+    STATUS_CHOICES: ClassVar = [
         (STATUS_PENDING_EVALUATION, "Pending evaluation"),
         (STATUS_READY, "Ready"),
         (CURIE_STATUS_FAILED, "Failed"),
     ]
     VERDICT_ACCEPTED = VERDICT_ACCEPTED
     VERDICT_REJECTED = VERDICT_REJECTED
-    VERDICT_CHOICES = [
+    VERDICT_CHOICES: ClassVar = [
         (VERDICT_ACCEPTED, "Accepted"),
         (VERDICT_REJECTED, "Rejected"),
     ]
@@ -655,9 +655,9 @@ class CurieReview(TimeStampedModel):
     class Meta:
         verbose_name = "CURIE Review"
         verbose_name_plural = "CURIE Reviews"
-        ordering = ["-requested_at"]
-        unique_together = [("submission", "submission_version_number")]
-        indexes = [
+        ordering: ClassVar = ["-requested_at"]
+        unique_together: ClassVar = [("submission", "submission_version_number")]
+        indexes: ClassVar = [
             models.Index(fields=["submission", "status"], name="tas_app_cur_submiss_7e4f1a_idx"),
             models.Index(fields=["status", "requested_at"], name="tas_app_cur_status_4c8b2d_idx"),
         ]

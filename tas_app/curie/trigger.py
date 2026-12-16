@@ -18,9 +18,10 @@ from tas_app.curie.constants import (
     ORIGIN_TAS,
 )
 from tas_app.curie.exploration import exploration_components
-from tas_app.curie.planner import planner_components
 from tas_app.curie.metrics import record_trigger_accepted
+from tas_app.curie.planner import planner_components
 from tas_app.curie.settings import (
+    CurieSettingsError,
     auth_header_name,
     callback_base_url,
     connect_timeout_seconds,
@@ -46,7 +47,7 @@ class RetryableTriggerError(Exception):
 
 
 class TerminalTriggerError(Exception):
-    """Non-retryable 4xx. Do not retry; fail the pending review."""
+    """Non-retryable transport configuration or HTTP response."""
 
 
 def _field_answer(form_data: dict[str, Any], field_id: str) -> str:
@@ -135,7 +136,7 @@ def build_trigger_form_data(submission: Submission) -> dict[str, dict[str, str]]
         if template.template_type.slug == SWOT_ASSIGNMENT_TYPE:
             _combine_swot_reflection(payload)
         return payload
-    for field_id, value in form_data.items():
+    for field_id in form_data:
         payload[str(field_id)] = {
             "label": str(field_id),
             "answer": _field_answer(form_data, str(field_id)),
@@ -196,17 +197,23 @@ def build_trigger_payload(
 
 def send_trigger(payload: dict[str, Any]) -> int:
     """POST the exact trigger URL once. Classify transport and HTTP failures for the task."""
+    try:
+        validate_curie_settings(enabled=True)
+    except CurieSettingsError as exc:
+        raise TerminalTriggerError(str(exc)) from exc
     headers = {
         auth_header_name(): shared_secret(),
         "Content-Type": "application/json",
     }
     timeout = (connect_timeout_seconds(), response_timeout_seconds())
     try:
-        response = requests.post(trigger_url(), json=payload, headers=headers, timeout=timeout)
+        response = requests.post(
+            trigger_url().strip(), json=payload, headers=headers, timeout=timeout, allow_redirects=False
+        )
     except (requests.ConnectionError, requests.Timeout) as exc:
         raise RetryableTriggerError(str(exc) or exc.__class__.__name__) from exc
     status_code = response.status_code
-    if status_code < 400:
+    if 200 <= status_code < 300:
         logger.info(
             "CURIE trigger accepted trigger_id=%s status=%s",
             payload.get("trigger_id"),

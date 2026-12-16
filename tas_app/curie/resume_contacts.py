@@ -4,15 +4,14 @@ import re
 import unicodedata
 from urllib.parse import urlsplit
 
-
 _DOMAIN = re.compile(
     r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{1,59})",
-    re.I | re.ASCII,
+    re.IGNORECASE | re.ASCII,
 )
 _PHONE = re.compile(r"\+?(?:[0-9]|\([0-9]+\))(?:[0-9 -]|\([0-9]+\))*")
-_EMAIL_LOCAL = re.compile(r"[a-z0-9.!#$%&'*+/=?^_`{|}~-]+", re.I | re.ASCII)
-_SCHEME = re.compile(r"[a-z][a-z0-9+.-]*:", re.I | re.ASCII)
-_AUTHORITY = re.compile(r"https://([^/?#]+)", re.I | re.ASCII)
+_EMAIL_LOCAL = re.compile(r"[a-z0-9.!#$%&'*+/=?^_`{|}~-]+", re.IGNORECASE | re.ASCII)
+_SCHEME = re.compile(r"[a-z][a-z0-9+.-]*:", re.IGNORECASE | re.ASCII)
+_AUTHORITY = re.compile(r"https://([^/?#]+)", re.IGNORECASE | re.ASCII)
 
 
 def _valid_email(value):
@@ -36,7 +35,7 @@ def _https_url(value):
     text = value.strip()
     if not text or any(ch.isspace() or unicodedata.category(ch) == "Cc" or ch == "\\" for ch in text):
         return None
-    if re.search(r"%(?![0-9a-f]{2})", text, re.I):
+    if re.search(r"%(?![0-9a-f]{2})", text, re.IGNORECASE):
         return None
     address = text if _SCHEME.match(text) else f"https://{text}"
     authority = _AUTHORITY.match(address)

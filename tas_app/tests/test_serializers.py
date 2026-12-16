@@ -1,3 +1,5 @@
+from typing import ClassVar
+
 import factory
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -6,9 +8,9 @@ from opaque_keys.edx.keys import CourseKey, UsageKey
 from rest_framework.test import APIRequestFactory
 
 from tas_app.models import (
+    STATUS_APPROVED,
     InstructorFeedback,
     InstructorFeedbackVersion,
-    STATUS_APPROVED,
     Submission,
     SubmissionVersion,
     Template,
@@ -25,7 +27,6 @@ from tas_app.serializers import (
     TemplateSerializer,
     TemplateTypeSerializer,
 )
-
 
 User = get_user_model()
 
@@ -55,8 +56,8 @@ class TemplateFactory(factory.django.DjangoModelFactory):
     name = factory.Sequence(lambda n: f"Serializer Template {n}")
     image_width = 1024
     image_height = 768
-    fields = [{"name": "answer", "active": True}]
-    field_positions = {"answer": {"x": 10, "y": 10}}
+    fields: ClassVar = [{"name": "answer", "active": True}]
+    field_positions: ClassVar = {"answer": {"x": 10, "y": 10}}
     created_by = factory.SubFactory(UserFactory)
 
 
@@ -78,7 +79,7 @@ class SubmissionFactory(factory.django.DjangoModelFactory):
     template_block = factory.SubFactory(TemplateBlockFactory)
     course_key = factory.LazyAttribute(lambda o: o.template_block.course_key)
     usage_key = factory.LazyAttribute(lambda o: o.template_block.usage_key)
-    form_data = {"answer": "text"}
+    form_data: ClassVar = {"answer": "text"}
     status = Submission.STATUS_DRAFT
     version_number = 1
 

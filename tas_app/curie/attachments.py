@@ -1,5 +1,6 @@
 """Serve the immutable submitted Resume PDF to the CURIE service."""
 
+from typing import ClassVar
 from urllib.parse import urlsplit
 
 from django.conf import settings
@@ -28,8 +29,8 @@ class ResumePDFContentNegotiation(DefaultContentNegotiation):
 
 
 class CurieResumePDFAPIView(APIView):
-    authentication_classes = []
-    permission_classes = []
+    authentication_classes: ClassVar = []
+    permission_classes: ClassVar = []
     content_negotiation_class = ResumePDFContentNegotiation
 
     def get(self, request, trigger_id):
@@ -66,8 +67,8 @@ def _resume_pdf_response(version, *, as_attachment, filename="resume.pdf"):
 class StaffResumePDFAPIView(APIView):
     """Read a short-lived preview URL issued through the staff-only submission API."""
 
-    authentication_classes = []
-    permission_classes = []
+    authentication_classes: ClassVar = []
+    permission_classes: ClassVar = []
     content_negotiation_class = ResumePDFContentNegotiation
 
     @xframe_options_exempt

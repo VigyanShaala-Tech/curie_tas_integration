@@ -8,11 +8,20 @@ from django.db import connection, transaction
 from django.test import TestCase, TransactionTestCase, override_settings
 from rest_framework.test import APIRequestFactory, force_authenticate
 
-from tas_app.curie.constants import MAX_SUBMISSION_ATTEMPTS, SOURCE_CURIE, SOURCE_HUMAN, STATUS_FAILED
 from tas_app.curie.callback import apply_callback
+from tas_app.curie.constants import (
+    MAX_SUBMISSION_ATTEMPTS,
+    SOURCE_CURIE,
+    SOURCE_HUMAN,
+    STATUS_FAILED,
+)
 from tas_app.curie.submit import CurieSubmitError, submit_student_submission
-from tas_app.models import CurieReview, STATUS_PENDING, Submission, SubmissionVersion
-from tas_app.tests.test_curie_slice import SLICE_SETTINGS, _success_payload, _swot_submission
+from tas_app.models import STATUS_PENDING, CurieReview, Submission, SubmissionVersion
+from tas_app.tests.test_curie_slice import (
+    SLICE_SETTINGS,
+    _success_payload,
+    _swot_submission,
+)
 from tas_app.tests.test_models import InstructorFeedbackFactory, UserFactory
 from tas_app.views import (
     InstructorFeedbackAPIView,
@@ -172,9 +181,11 @@ class CurieAtomicSubmitTest(TestCase):
             submission_version_number=2,
             status=STATUS_FAILED,
         )
-        with patch("tas_app.curie.celery_tasks.deliver_curie_trigger.delay"):
-            with self.captureOnCommitCallbacks(execute=True):
-                response = _post_submit(submission, submission.form_data)
+        with (
+            patch("tas_app.curie.celery_tasks.deliver_curie_trigger.delay"),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            response = _post_submit(submission, submission.form_data)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(CurieReview.objects.filter(submission=submission).count(), 2)
         submission.refresh_from_db()
@@ -211,9 +222,11 @@ class CurieAtomicSubmitTest(TestCase):
             status=STATUS_PENDING,
         )
         revised_data = {**submission.form_data, "goal": "draft after human reopen"}
-        with patch("tas_app.curie.celery_tasks.deliver_curie_trigger.delay"):
-            with self.captureOnCommitCallbacks(execute=True):
-                response = _post_submit(submission, revised_data)
+        with (
+            patch("tas_app.curie.celery_tasks.deliver_curie_trigger.delay"),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            response = _post_submit(submission, revised_data)
         self.assertEqual(response.status_code, 200)
         review = CurieReview.objects.get(submission=submission)
         self.assertEqual(review.status, CurieReview.STATUS_PENDING_EVALUATION)
@@ -269,9 +282,11 @@ class CurieAtomicSubmitTest(TestCase):
         self.assertFalse(submission.curie_reviews.exists())
 
         revised_data = {**submission.form_data, "goal": "revised human attempt"}
-        with patch("tas_app.curie.celery_tasks.deliver_curie_trigger.delay"):
-            with self.captureOnCommitCallbacks(execute=True):
-                submit_response = _post_submit(submission, revised_data)
+        with (
+            patch("tas_app.curie.celery_tasks.deliver_curie_trigger.delay"),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            submit_response = _post_submit(submission, revised_data)
         self.assertEqual(submit_response.status_code, 200)
         submission.refresh_from_db()
         feedback.refresh_from_db()
@@ -372,16 +387,18 @@ class CurieAtomicSubmitTest(TestCase):
         def _fake_pdf(sub, dest_field="pdf"):
             getattr(sub, dest_field).save("submit.pdf", ContentFile(b"%PDF-1.4 test"), save=True)
 
-        with patch("tas_app.curie.submit.generate_submission_pdf", side_effect=_fake_pdf):
-            with self.captureOnCommitCallbacks(execute=True):
-                factory = APIRequestFactory()
-                request = factory.post(
-                    f"/tas/api/v1/student-submission/{submission.pk}/submit/",
-                    {"form_data": new_data},
-                    format="json",
-                )
-                force_authenticate(request, user=submission.student)
-                response = StudentSubmissionSubmitAPIView.as_view()(request, pk=submission.pk)
+        with (
+            patch("tas_app.curie.submit.generate_submission_pdf", side_effect=_fake_pdf),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            factory = APIRequestFactory()
+            request = factory.post(
+                f"/tas/api/v1/student-submission/{submission.pk}/submit/",
+                {"form_data": new_data},
+                format="json",
+            )
+            force_authenticate(request, user=submission.student)
+            response = StudentSubmissionSubmitAPIView.as_view()(request, pk=submission.pk)
         self.assertEqual(response.status_code, 200)
         submission.refresh_from_db()
         self.assertEqual(submission.version_number, 2)
@@ -422,17 +439,19 @@ class CurieConcurrentSubmitTest(TransactionTestCase):
 
         def _one_submit():
             connection.close()
-            with patch("tas_app.curie.submit.generate_submission_pdf"):
-                with patch("tas_app.curie.celery_tasks.deliver_curie_trigger.delay"):
-                    try:
-                        submit_student_submission(
-                            pk=submission.pk,
-                            student=submission.student,
-                            form_data=form_data,
-                        )
-                        return "ok"
-                    except CurieSubmitError:
-                        return "conflict"
+            with (
+                patch("tas_app.curie.submit.generate_submission_pdf"),
+                patch("tas_app.curie.celery_tasks.deliver_curie_trigger.delay"),
+            ):
+                try:
+                    submit_student_submission(
+                        pk=submission.pk,
+                        student=submission.student,
+                        form_data=form_data,
+                    )
+                    return "ok"
+                except CurieSubmitError:
+                    return "conflict"
 
         with ThreadPoolExecutor(max_workers=2) as pool:
             outcomes = list(pool.map(lambda _: _one_submit(), range(2)))

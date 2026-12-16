@@ -3,7 +3,12 @@
 from django.test import TestCase
 from opaque_keys.edx.keys import CourseKey, UsageKey
 
-from tas_app.tests.test_models import TemplateBlockFactory, TemplateFactory, TemplateTypeFactory, UserFactory
+from tas_app.tests.test_models import (
+    TemplateBlockFactory,
+    TemplateFactory,
+    TemplateTypeFactory,
+    UserFactory,
+)
 from tas_xblock.tas import _upsert_template_block
 
 

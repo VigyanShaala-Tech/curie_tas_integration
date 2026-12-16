@@ -2,17 +2,23 @@
 
 from __future__ import annotations
 
+from typing import ClassVar
+
 from django.db import transaction
+from edx_rest_framework_extensions.auth.jwt.authentication import JwtAuthentication
 from rest_framework import permissions, status
 from rest_framework.authentication import SessionAuthentication
 from rest_framework.exceptions import NotFound
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from edx_rest_framework_extensions.auth.jwt.authentication import JwtAuthentication
 
-from tas_app.curie.projection import publish_curie_review
 from tas_app.curie.policy import feedback_source_for
-from tas_app.curie.reads import learner_review_payload, resolve_review_for_read, staff_review_payload
+from tas_app.curie.projection import publish_curie_review
+from tas_app.curie.reads import (
+    learner_review_payload,
+    resolve_review_for_read,
+    staff_review_payload,
+)
 from tas_app.models import CurieReview, InstructorFeedback, Submission
 
 
@@ -32,8 +38,8 @@ def _parse_version(request) -> int | None:
 class StudentCurieReviewAPIView(APIView):
     """GET the current or historical CurieReview for the owning learner."""
 
-    permission_classes = [permissions.IsAuthenticated]
-    authentication_classes = [JwtAuthentication, SessionAuthentication]
+    permission_classes: ClassVar = [permissions.IsAuthenticated]
+    authentication_classes: ClassVar = [JwtAuthentication, SessionAuthentication]
 
     def get(self, request, pk):
         try:
@@ -57,8 +63,8 @@ class StudentCurieReviewAPIView(APIView):
 class AdminCurieReviewAPIView(APIView):
     """GET staff diagnostics for a submission's current or historical CurieReview."""
 
-    permission_classes = [permissions.IsAdminUser]
-    authentication_classes = [JwtAuthentication, SessionAuthentication]
+    permission_classes: ClassVar = [permissions.IsAdminUser]
+    authentication_classes: ClassVar = [JwtAuthentication, SessionAuthentication]
 
     def get(self, request, pk):
         try:
@@ -144,6 +150,7 @@ class AdminCurieReviewAPIView(APIView):
             publish_curie_review(
                 review,
                 submission,
+                reviewer=request.user,
                 after_commit=push_grade_after_publish,
             )
         return Response({"status": "published"}, status=status.HTTP_200_OK)

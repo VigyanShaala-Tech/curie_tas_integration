@@ -18,7 +18,7 @@ APP_ROOT = path(__file__).abspath().dirname().dirname()  # /blah/blah/blah/.../e
 REPO_ROOT = APP_ROOT.dirname()  # /blah/blah/blah/.../example-digital-learning-openedx
 TEMPLATES_DIR = APP_ROOT / "templates"
 
-DEFAULT_CURIE_TRIGGER_URL = "http://13.204.198.16:3001/api/v1/assessment-reviews/"
+DEFAULT_CURIE_TRIGGER_URL = ""
 
 
 def plugin_settings(settings):

@@ -71,6 +71,11 @@ class TemplateSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError(f"Field {index + 1} needs stage and a positive stageOrder.")
         return value
 
+    def validate_field_positions(self, value):
+        if not isinstance(value, dict):
+            raise serializers.ValidationError("Field positions must be an object keyed by field ID.")
+        return value
+
     class Meta:
         model = Template
         fields = [
@@ -212,9 +217,12 @@ class StudentSubmissionResponseSerializer(serializers.ModelSerializer):
         except InstructorFeedback.DoesNotExist:
             return None
 
-        from tas_app.curie.policy import feedback_source_for
+        from tas_app.curie.policy import feedback_source_for, is_submission_curie_eligible
 
-        if feedback_source_for(obj) is None:
+        if (
+            (fb.source == InstructorFeedback.SOURCE_CURIE or is_submission_curie_eligible(obj))
+            and feedback_source_for(obj) is None
+        ):
             return None
 
         payload = {

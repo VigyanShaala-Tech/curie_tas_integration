@@ -1,6 +1,6 @@
 """Pure CURIE domain tests. These do not hit the network."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock
 
 from django.test import SimpleTestCase, override_settings
@@ -17,6 +17,7 @@ from tas_app.curie.constants import (
     VERDICT_ACCEPTED,
     VERDICT_REJECTED,
 )
+from tas_app.curie.projection import sanitize_overall_feedback
 from tas_app.curie.scoring import (
     compute_verdict,
     criterion_wise_scores,
@@ -35,7 +36,6 @@ from tas_app.curie.transitions import (
     legal_curie_resubmit,
 )
 from tas_app.curie.validation import CallbackValidationError, validate_callback_payload
-from tas_app.curie.projection import sanitize_overall_feedback
 
 
 def _scores(values):
@@ -366,6 +366,18 @@ class CurieReviewRegressionTest(SimpleTestCase):
 
     @override_settings(
         CURIE_ENABLED=True,
+        CURIE_TRIGGER_URL="http://curie.example/api/v1/assessment-reviews/",
+        CURIE_AUTH_HEADER_NAME="X-Curie-Shared-Secret",
+        CURIE_SHARED_SECRET="secret",
+    )
+    def test_http_trigger_requires_debug_mode(self):
+        with override_settings(DEBUG=False), self.assertRaisesRegex(CurieSettingsError, "HTTPS"):
+            validate_curie_settings()
+        with override_settings(DEBUG=True):
+            validate_curie_settings()
+
+    @override_settings(
+        CURIE_ENABLED=True,
         CURIE_TRIGGER_URL="not-a-url",
         CURIE_AUTH_HEADER_NAME="X-Curie-Shared-Secret",
         CURIE_SHARED_SECRET="secret",
@@ -501,7 +513,7 @@ class CurieTransitionTest(SimpleTestCase):
 
 class CurieTimeoutTest(SimpleTestCase):
     def test_five_minutes_is_slow_but_not_failed(self):
-        requested = datetime(2026, 9, 12, tzinfo=timezone.utc)
+        requested = datetime(2026, 9, 12, tzinfo=UTC)
         now = requested + timedelta(seconds=300)
         self.assertTrue(is_slow_pending(requested, now))
         review = MagicMock(status=STATUS_PENDING_EVALUATION, requested_at=requested, error_detail="")
@@ -509,7 +521,7 @@ class CurieTimeoutTest(SimpleTestCase):
         self.assertEqual(review.status, STATUS_PENDING_EVALUATION)
 
     def test_thirty_minutes_marks_failed_idempotently(self):
-        requested = datetime(2026, 9, 12, tzinfo=timezone.utc)
+        requested = datetime(2026, 9, 12, tzinfo=UTC)
         now = requested + timedelta(seconds=1800)
         review = MagicMock(status=STATUS_PENDING_EVALUATION, requested_at=requested, error_detail="")
         resolve_timeout(review, now)

@@ -5,6 +5,7 @@ import base64
 import binascii
 import hmac
 import uuid
+from typing import ClassVar
 
 from common.djangoapps.student.models import CourseEnrollment
 from django.conf import settings
@@ -26,7 +27,12 @@ from tas_app.curie.resume_fields import resume_field_errors
 from tas_app.curie.resume_storage import resume_pdf_storage
 from tas_app.curie.settings import auto_publish, curie_enabled
 from tas_app.curie.submit import CurieSubmitError, finalize_curie_submission
-from tas_app.models import CurieReview, InstructorFeedbackVersion, Submission, TemplateBlock
+from tas_app.models import (
+    CurieReview,
+    InstructorFeedbackVersion,
+    Submission,
+    TemplateBlock,
+)
 
 LOOKUP_SALT = "tas.resume.lookup"
 STATUS_SALT = "tas.resume.status"
@@ -34,8 +40,8 @@ MAX_PDF_BYTES = 10 * 1024 * 1024
 
 
 class ResumeBuilderAPIView(APIView):
-    authentication_classes = []
-    permission_classes = []
+    authentication_classes: ClassVar = []
+    permission_classes: ClassVar = []
 
     def initial(self, request, *args, **kwargs):
         super().initial(request, *args, **kwargs)
@@ -194,6 +200,7 @@ class ResumeSubmissionAPIView(ResumeBuilderAPIView):
                 if submission.pdf.name and submission.pdf.name != previous_pdf:
                     resume_pdf_storage().delete(submission.pdf.name)
                 if isinstance(exc, CurieSubmitError):
+                    transaction.set_rollback(True)
                     return Response({"detail": exc.detail, **exc.extra}, status=exc.status_code)
                 raise
             review = CurieReview.objects.get(trigger_id=request_id)

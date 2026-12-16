@@ -19,7 +19,6 @@ from tas_app.tests.test_models import (
 )
 from tas_app.views import CurieReviewCallbackAPIView
 
-
 WORKSHEET_FIELDS = (
     "name", "subject", "role", "workplace", "impact", "roles", "organisations",
     "hard-have", "hard-need", "soft-have", "soft-need", "mentors-answer", "reflection-answer",

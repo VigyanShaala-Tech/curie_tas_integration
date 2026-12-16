@@ -4,17 +4,31 @@ from __future__ import annotations
 
 import logging
 from typing import Any
-
 from uuid import uuid4
 
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from tas_app.curie.constants import ASSIGNMENT_TYPE_RESUME, MAX_SUBMISSION_ATTEMPTS
-from tas_app.curie.settings import curie_enabled, validate_curie_settings
-from tas_app.curie.transitions import attempt_count, is_at_attempt_cap, is_curie_eligible, legal_curie_resubmit
+from tas_app.curie.settings import (
+    CurieSettingsError,
+    curie_enabled,
+    validate_curie_settings,
+)
+from tas_app.curie.transitions import (
+    attempt_count,
+    is_at_attempt_cap,
+    is_curie_eligible,
+    legal_curie_resubmit,
+)
 from tas_app.curie.trigger import enqueue_trigger
-from tas_app.models import CurieReview, InstructorFeedback, InstructorFeedbackVersion, Submission
+from tas_app.models import (
+    CurieReview,
+    InstructorFeedback,
+    InstructorFeedbackVersion,
+    Submission,
+)
+from tas_app.notifications import notify_assignment_submitted
 from tas_app.pdf_generator import generate_submission_pdf
 
 logger = logging.getLogger(__name__)
@@ -116,6 +130,7 @@ def _legacy_finalize(submission: Submission, form_data: Any) -> Submission:
         raise CurieSubmitError("This submission is already submitted.")
     _apply_form_data(submission, form_data, required=False)
     _bump_to_submitted(submission)
+    notify_assignment_submitted(submission, submission.student)
     return submission
 
 
@@ -130,7 +145,14 @@ def _curie_conflict_message(submission: Submission, review_status: str | None, f
 
 
 def finalize_curie_submission(submission: Submission, form_data: Any, *, request=None, pdf=None, trigger_id=None) -> Submission:
-    validate_curie_settings(enabled=True)
+    try:
+        validate_curie_settings(enabled=True)
+    except CurieSettingsError as exc:
+        logger.error("CURIE submission unavailable due to invalid settings: %s", exc)
+        raise CurieSubmitError(
+            "Assignment review is temporarily unavailable. Please try again later.",
+            status_code=503,
+        ) from exc
     reviews = list(submission.curie_reviews.all())
     current = _current_review(submission)
     review_status = current.status if current is not None else None
@@ -168,6 +190,7 @@ def finalize_curie_submission(submission: Submission, form_data: Any, *, request
         )
     except IntegrityError:
         raise CurieSubmitError("This submission is already submitted.")
+    notify_assignment_submitted(submission, submission.student)
     enqueue_trigger(review, submission, request=request)
     return submission
 
@@ -184,14 +207,11 @@ def submit_student_submission(
     then either run the CURIE atomic path or the legacy finalize path.
     """
     with transaction.atomic():
-        try:
-            submission = (
-                Submission.objects.select_related("template_block__template__template_type")
-                .select_for_update()
-                .get(pk=pk, student=student)
-            )
-        except Submission.DoesNotExist:
-            raise
+        submission = (
+            Submission.objects.select_related("template_block__template__template_type")
+            .select_for_update()
+            .get(pk=pk, student=student)
+        )
 
         if _is_curie_path(submission):
             return finalize_curie_submission(submission, form_data, request=request)

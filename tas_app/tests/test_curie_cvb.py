@@ -19,7 +19,6 @@ from tas_app.tests.test_models import (
 )
 from tas_app.views import CurieReviewCallbackAPIView
 
-
 CVB_WORKSHEET_IDS = (
     "cv-name", "cv-goal-a-name", "cv-goal-a-excite", "cv-goal-a-benefit",
     "cv-a-1-action", "cv-a-1-proof", "cv-a-3-action", "cv-a-3-proof", "cv-a-5-action", "cv-a-5-proof",

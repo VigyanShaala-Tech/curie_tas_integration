@@ -1,5 +1,7 @@
 """Tests for student submission reopen (PATCH action=reopen)."""
 
+from typing import ClassVar
+
 import factory
 from django.contrib.auth import get_user_model
 from django.test import TestCase
@@ -7,16 +9,15 @@ from opaque_keys.edx.keys import CourseKey, UsageKey
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from tas_app.models import (
-    InstructorFeedback,
     STATUS_PENDING,
     STATUS_REJECTED,
+    InstructorFeedback,
     Submission,
     Template,
     TemplateBlock,
     TemplateType,
 )
 from tas_app.views import StudentSubmissionDetailAPIView
-
 
 User = get_user_model()
 
@@ -46,8 +47,8 @@ class TemplateFactory(factory.django.DjangoModelFactory):
     name = factory.Sequence(lambda n: f"Reopen Template {n}")
     image_width = 1024
     image_height = 768
-    fields = [{"id": "answer", "label": "Answer", "active": True}]
-    field_positions = {"answer": {"x": 10, "y": 10}}
+    fields: ClassVar = [{"id": "answer", "label": "Answer", "active": True}]
+    field_positions: ClassVar = {"answer": {"x": 10, "y": 10}}
     created_by = factory.SubFactory(UserFactory)
 
 
@@ -71,7 +72,7 @@ class SubmissionFactory(factory.django.DjangoModelFactory):
     template_block = factory.SubFactory(TemplateBlockFactory)
     course_key = factory.LazyAttribute(lambda o: o.template_block.course_key)
     usage_key = factory.LazyAttribute(lambda o: o.template_block.usage_key)
-    form_data = {"answer": "keep me"}
+    form_data: ClassVar = {"answer": "keep me"}
     status = Submission.STATUS_REJECTED
     version_number = 5
 

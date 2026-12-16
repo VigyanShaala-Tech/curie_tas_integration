@@ -14,7 +14,11 @@ from tas_app.curie.timeout import persist_timeout_if_due
 from tas_app.curie.trigger import RetryableTriggerError, send_trigger
 from tas_app.models import CurieReview, Submission
 from tas_app.tests.test_curie_phase3 import _error_payload
-from tas_app.tests.test_curie_slice import SLICE_SETTINGS, _success_payload, _swot_submission
+from tas_app.tests.test_curie_slice import (
+    SLICE_SETTINGS,
+    _success_payload,
+    _swot_submission,
+)
 
 
 @override_settings(**SLICE_SETTINGS)
@@ -88,7 +92,11 @@ class CurieMetricsTest(TestCase):
         mocked_inc.assert_any_call("curie.callback.failed")
 
         from tas_app.curie.constants import SOURCE_HUMAN
-        from tas_app.tests.test_models import InstructorFeedbackFactory, SubmissionFactory, UserFactory
+        from tas_app.tests.test_models import (
+            InstructorFeedbackFactory,
+            SubmissionFactory,
+            UserFactory,
+        )
 
         late = SubmissionFactory(
             student=UserFactory(),

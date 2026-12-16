@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import math
-from typing import Any, Mapping, Sequence
+from collections.abc import Mapping, Sequence
+from typing import Any
 
 from tas_app.curie.constants import CURIE_CRITERIA, RESULT_ERROR, RESULT_SUCCESS
 

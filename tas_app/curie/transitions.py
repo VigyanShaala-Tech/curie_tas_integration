@@ -99,9 +99,7 @@ def legal_curie_resubmit(
         return False
     if submission_status == SUBMISSION_SUBMITTED and review_status == STATUS_FAILED:
         return True
-    if submission_status == SUBMISSION_REJECTED and feedback_source == SOURCE_CURIE:
-        return True
-    return False
+    return bool(submission_status == SUBMISSION_REJECTED and feedback_source == SOURCE_CURIE)
 
 
 def instructor_form_locked(*, review_status: str | None) -> bool:
