@@ -11,7 +11,6 @@ import html as html_module
 import re
 from html.parser import HTMLParser
 
-
 _BULLET_PREFIX_RE = re.compile(r"^[\u2022*\-]\s*")
 _TAG_RE = re.compile(r"<[^>]+>")
 _BR_RE = re.compile(r"<br\s*/?>", re.IGNORECASE)
@@ -19,10 +18,29 @@ _BLOCK_CLOSE_RE = re.compile(r"</(?:p|div|h[1-6]|li|tr)>", re.IGNORECASE)
 
 _HEADING_BLOCK_TAGS = frozenset({"p", "div", "h1", "h2", "h3"})
 
-_ALLOWED_TAGS = frozenset({
-    "p", "br", "strong", "b", "em", "i", "u", "s", "strike", "del", "a",
-    "h1", "h2", "h3", "span", "div", "ul", "ol", "li",
-})
+_ALLOWED_TAGS = frozenset(
+    {
+        "p",
+        "br",
+        "strong",
+        "b",
+        "em",
+        "i",
+        "u",
+        "s",
+        "strike",
+        "del",
+        "a",
+        "h1",
+        "h2",
+        "h3",
+        "span",
+        "div",
+        "ul",
+        "ol",
+        "li",
+    }
+)
 _ALLOWED_ATTRS = {
     "a": frozenset({"href", "target", "rel"}),
     "span": frozenset({"class", "style"}),
@@ -65,12 +83,14 @@ class _HeadingStripParser(HTMLParser):
             return
 
         attr_map = {k.lower(): v for k, v in attrs if k}
-        self._stack.append({
-            "tag": tag_l,
-            "attrs": attr_map,
-            "parts": [],
-            "text": [],
-        })
+        self._stack.append(
+            {
+                "tag": tag_l,
+                "attrs": attr_map,
+                "parts": [],
+                "text": [],
+            }
+        )
 
     def handle_endtag(self, tag):
         tag_l = tag.lower()

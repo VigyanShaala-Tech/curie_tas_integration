@@ -1,15 +1,15 @@
-"""CURIE defaults for assignments created through the TAS Studio XBlock."""
+"""Manual CURIE enablement for assignments created through TAS Studio in UAT."""
+
+import json
+from types import SimpleNamespace
 
 from django.test import TestCase
 from opaque_keys.edx.keys import CourseKey, UsageKey
+from webob import Request
 
-from tas_app.tests.test_models import (
-    TemplateBlockFactory,
-    TemplateFactory,
-    TemplateTypeFactory,
-    UserFactory,
-)
-from tas_xblock.tas import _upsert_template_block
+from tas_app.models import TemplateBlock
+from tas_app.tests.test_models import TemplateFactory, TemplateTypeFactory, UserFactory
+from tas_xblock.tas import TASXBlock
 
 
 class StudioCurieEnablementTest(TestCase):
@@ -17,77 +17,46 @@ class StudioCurieEnablementTest(TestCase):
         self.user = UserFactory()
         self.course_key = CourseKey.from_string("course-v1:edX+DemoX+2026_T1")
 
-    def _upsert(self, *, template, block_id):
-        return _upsert_template_block(
-            usage_key=UsageKey.from_string(f"block-v1:edX+DemoX+2026_T1+type@tas+block@{block_id}"),
-            course_key=self.course_key,
-            template=template,
+    def _save(self, *, template, block_id):
+        usage_key = UsageKey.from_string(f"block-v1:edX+DemoX+2026_T1+type@tas+block@{block_id}")
+        xblock = SimpleNamespace(
+            runtime=SimpleNamespace(user_id=self.user.pk),
+            location=usage_key,
+            course_id=self.course_key,
+            template=template.pk,
+            template_type=template.template_type_id,
             display_name="Template Based Assignment",
             instructions="Complete the assignment.",
-            rubric=None,
-            assigned_by=self.user,
+            rubric_id=None,
         )
+        request = Request.blank("/", method="POST", content_type="application/json", body=b"{}")
+        response = TASXBlock.save_studio(xblock, request)
+        self.assertEqual(json.loads(response.body), {"result": "success"})
+        return TemplateBlock.objects.get(usage_key=usage_key, course_key=self.course_key)
 
-    def test_new_swot_assignment_enables_curie(self):
+    def test_new_assignments_require_manual_opt_in(self):
+        for name, slug in (
+            ("SWOT", "swot"),
+            ("Career Vision Board", "career-vision-board"),
+            ("Career Planner", "career-planner"),
+            ("Career Exploration", "career-exploration"),
+            ("Essay", "essay"),
+        ):
+            with self.subTest(slug=slug):
+                template = TemplateFactory(template_type=TemplateTypeFactory(name=name, slug=slug))
+                block = self._save(template=template, block_id=slug)
+                self.assertFalse(block.curie_enabled)
+
+    def test_studio_resave_preserves_manual_flag(self):
         template = TemplateFactory(template_type=TemplateTypeFactory(name="SWOT", slug="swot"))
+        block = self._save(template=template, block_id="swot")
 
-        block = self._upsert(template=template, block_id="new-swot")
+        for enabled in (True, False):
+            with self.subTest(enabled=enabled):
+                block.curie_enabled = enabled
+                block.save(update_fields=["curie_enabled"])
 
-        self.assertTrue(block.curie_enabled)
+                resaved = self._save(template=template, block_id="swot")
 
-    def test_new_career_vision_board_assignment_enables_curie(self):
-        template = TemplateFactory(
-            template_type=TemplateTypeFactory(name="Career Vision Board", slug="career-vision-board"),
-        )
-
-        block = self._upsert(template=template, block_id="new-cvb")
-
-        self.assertTrue(block.curie_enabled)
-
-        block.curie_enabled = False
-        block.save(update_fields=["curie_enabled"])
-
-        resaved = self._upsert(template=template, block_id="new-cvb")
-
-        self.assertEqual(resaved.pk, block.pk)
-        self.assertFalse(resaved.curie_enabled)
-
-    def test_new_unsupported_assignment_keeps_curie_disabled(self):
-        template = TemplateFactory(template_type=TemplateTypeFactory(name="Essay", slug="essay"))
-
-        block = self._upsert(template=template, block_id="new-essay")
-
-        self.assertFalse(block.curie_enabled)
-
-    def test_new_career_planner_assignment_enables_curie(self):
-        template = TemplateFactory(
-            template_type=TemplateTypeFactory(name="Career Planner", slug="career-planner"),
-        )
-
-        block = self._upsert(template=template, block_id="new-planner")
-
-        self.assertTrue(block.curie_enabled)
-
-    def test_new_career_exploration_assignment_enables_curie(self):
-        template = TemplateFactory(
-            template_type=TemplateTypeFactory(name="Career Exploration", slug="career-exploration"),
-        )
-
-        block = self._upsert(template=template, block_id="new-exploration")
-
-        self.assertTrue(block.curie_enabled)
-
-    def test_studio_resave_preserves_manual_disable(self):
-        template = TemplateFactory(template_type=TemplateTypeFactory(name="SWOT", slug="swot"))
-        usage_key = UsageKey.from_string("block-v1:edX+DemoX+2026_T1+type@tas+block@existing-swot")
-        existing = TemplateBlockFactory(
-            template=template,
-            usage_key=usage_key,
-            course_key=self.course_key,
-            curie_enabled=False,
-        )
-
-        block = self._upsert(template=template, block_id="existing-swot")
-
-        self.assertEqual(block.pk, existing.pk)
-        self.assertFalse(block.curie_enabled)
+                self.assertEqual(resaved.pk, block.pk)
+                self.assertEqual(resaved.curie_enabled, enabled)
